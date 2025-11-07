@@ -217,10 +217,10 @@ contains
     logical, intent(in) :: uplw(natoms)
     type(atom), allocatable, intent(out) :: upper_leaflet(:), lower_leaflet(:)
     integer, intent(out) :: n_upper, n_lower
-    integer :: i, j, up_idx, low_idx
+    integer :: i, j, k, up_idx, low_idx
     integer, allocatable :: processed_resids(:)
     integer :: n_processed
-    logical :: already_processed
+    logical :: already_processed, is_upper
     type(atom), allocatable :: temp_upper(:), temp_lower(:)
 
     ! Allocate temporary arrays with maximum possible size
@@ -247,10 +247,19 @@ contains
         n_processed = n_processed + 1
         processed_resids(n_processed) = atoms(i)%n_resid
 
+        ! Determine if this residue is in upper leaflet by finding any atom with uplw=.true.
+        is_upper = .false.
+        do k = 1, natoms
+          if (atoms(k)%n_resid == atoms(i)%n_resid .and. uplw(k)) then
+            is_upper = .true.
+            exit
+          end if
+        end do
+
         ! Add all atoms of this residue to appropriate leaflet
         do j = 1, natoms
           if (atoms(j)%n_resid == atoms(i)%n_resid) then
-            if (uplw(i)) then
+            if (is_upper) then
               up_idx = up_idx + 1
               temp_upper(up_idx) = atoms(j)
             else
@@ -305,17 +314,17 @@ contains
     character(len=*), intent(in) :: filename
     type(atom), intent(in) :: atoms(n_atoms)
     integer, intent(in) :: n_atoms, n_residues, frame_num
-    integer :: unit, j, i, ios, resid_count, current_resid
+    integer :: file_unit, i, j, ios, resid_count, current_resid
     logical :: new_residue
     integer, allocatable :: seen_resids(:)
     
-    open(newunit=unit, file=filename, status='unknown', position='append', action='write', iostat=ios)
+    open(newunit=file_unit, file=filename, status='unknown', position='append', action='write', iostat=ios)
     if (ios /= 0) then
       print *, "Error opening file:", trim(filename)
       return
     end if
 
-    write(unit, '(A,I5)') 'MODEL ', frame_num
+    write(file_unit, '(A,I5)') 'MODEL ', frame_num
 
     allocate(seen_resids(n_residues))
     seen_resids = 0
@@ -343,16 +352,16 @@ contains
       
       ! Write atom if we're still within the residue limit
       if (resid_count <= n_residues) then
-        write(unit, '(A6,I5,1X,A4,1X,A3,1X,A1,I4,A1,3X,3F8.3)') &
+        write(file_unit, '(A6,I5,1X,A4,1X,A3,1X,A1,I4,A1,3X,3F8.3)') &
           'ATOM  ', atoms(i)%n_atom, trim(atoms(i)%atom), trim(atoms(i)%resid), &
           trim(atoms(i)%ident), atoms(i)%n_resid, trim(atoms(i)%code), &
           atoms(i)%x, atoms(i)%y, atoms(i)%z
       end if
     end do
 
-    write(unit, '(A)') 'ENDMDL'
+    write(file_unit, '(A)') 'ENDMDL'
     deallocate(seen_resids)
-    close(unit)
+    close(file_unit)
   end subroutine write_partition_by_residues
 
   subroutine write_pdb_frame(filename, atoms, n_atoms, frame_num)
@@ -591,15 +600,13 @@ program MEMBRANE_SORTING
 
     ! Write partitions (first N residues from each leaflet)
     do i = 1, n_partitions
-          ! Upper leaflet
+      ! Upper leaflet
       write(filename, '(A,"_Upper_L",I0,".pdb")') trim(output_prefix), partitions(i)
-      call write_partition_by_residues(filename, upper_leaflet, size(upper_leaflet), partitions(i), frame)
+      call write_partition_by_residues(filename, upper_leaflet, n_upper, partitions(i), frame)
 
       ! Lower leaflet
       write(filename, '(A,"_Lower_L",I0,".pdb")') trim(output_prefix), partitions(i)
-      call write_partition_by_residues(filename, lower_leaflet, size(lower_leaflet), partitions(i), frame)
-          
-      
+      call write_partition_by_residues(filename, lower_leaflet, n_lower, partitions(i), frame)
     end do
 
     call progressBar(real(frame) / 100.0)  ! Adjust based on known frame count
