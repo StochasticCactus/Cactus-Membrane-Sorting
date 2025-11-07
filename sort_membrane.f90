@@ -221,44 +221,19 @@ contains
     integer, allocatable :: processed_resids(:)
     integer :: n_processed
     logical :: already_processed
+    type(atom), allocatable :: temp_upper(:), temp_lower(:)
 
-    ! Count unique lipids in each leaflet
+    ! Allocate temporary arrays with maximum possible size
+    allocate(temp_upper(natoms))
+    allocate(temp_lower(natoms))
     allocate(processed_resids(natoms))
+    
     processed_resids = 0
     n_processed = 0
-    n_upper = 0
-    n_lower = 0
-
-    do i = 1, natoms
-      already_processed = .false.
-      do j = 1, n_processed
-        if (atoms(i)%n_resid == processed_resids(j)) then
-          already_processed = .true.
-          exit
-        end if
-      end do
-
-      if (.not. already_processed) then
-        n_processed = n_processed + 1
-        processed_resids(n_processed) = atoms(i)%n_resid
-        
-        if (uplw(i)) then
-          n_upper = n_upper + 1
-        else
-          n_lower = n_lower + 1
-        end if
-      end if
-    end do
-
-    ! Allocate leaflet arrays
-    allocate(upper_leaflet(n_upper * 50))  ! Estimate atoms per lipid
-    allocate(lower_leaflet(n_lower * 50))
-    
     up_idx = 0
     low_idx = 0
-    processed_resids = 0
-    n_processed = 0
 
+    ! Process each unique residue
     do i = 1, natoms
       already_processed = .false.
       do j = 1, n_processed
@@ -277,17 +252,28 @@ contains
           if (atoms(j)%n_resid == atoms(i)%n_resid) then
             if (uplw(i)) then
               up_idx = up_idx + 1
-              upper_leaflet(up_idx) = atoms(j)
+              temp_upper(up_idx) = atoms(j)
             else
               low_idx = low_idx + 1
-              lower_leaflet(low_idx) = atoms(j)
+              temp_lower(low_idx) = atoms(j)
             end if
           end if
         end do
       end if
     end do
 
-    deallocate(processed_resids)
+    ! Allocate output arrays with correct sizes
+    n_upper = up_idx
+    n_lower = low_idx
+    allocate(upper_leaflet(n_upper))
+    allocate(lower_leaflet(n_lower))
+    
+    ! Copy data
+    upper_leaflet(1:n_upper) = temp_upper(1:n_upper)
+    lower_leaflet(1:n_lower) = temp_lower(1:n_lower)
+
+    ! Cleanup
+    deallocate(temp_upper, temp_lower, processed_resids)
   end subroutine sort_lipids_by_leaflet
 
   subroutine geometric_center(atoms, n_atoms, sel_atom, center)
