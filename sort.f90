@@ -1,20 +1,19 @@
 module tools
-
-  use, intrinsic :: iso_fortran_env, only: wp => real64
-  
+ 
   implicit none
-
-  real(wp), parameter :: tol = 1.0e-6_wp
-
-contains
-
-  implicit none
-
-contains
     
-      
-    function PBCdistance(a, b, box, xy) result(dist)
+    type atom
+        
+        character(len=50) :: atom, resid, ident, code
+        real ::  x, y, z
+        integer :: n_atom, n_resid
+    
+     end type atom
 
+
+contains
+          
+    function PBCdistance(a, b, box, xy) result(dist)
             real :: a(:), b(:), box(:)
             real :: dx, dy, dz, dist
             logical :: xy
@@ -37,16 +36,15 @@ contains
               dist = sqrt(dx ** 2 + dy ** 2 + dz ** 2)
             
             end if
-
     end function PBCdistance    
     
-    subroutine sort_heads(coords, atom_ids, box, n_atoms)
+    subroutine sort_heads(coords, atom_ids, box, n_atoms, uplw)
         
         integer, intent(in) :: n_atoms
         integer, intent(in) :: atom_ids(:)
         real, intent(in) :: coords(:, :), box(:)
         logical, allocatable, intent(out) uplw(:)
-
+        integer :: i
         allocate(uplw(n_atoms))
 
         uplw = .false.
@@ -58,7 +56,88 @@ contains
         end do
 
     end subroutine sort_heads
+    
+    subroutine sort_lipids_by_leaflet(atoms, natoms, uplw, upper_leaflet, lower_leaflet)
 
+      type(atom), intent(inout) :: atoms(:). upper_leaflet, lower_leaflte
+      integer, intent(in) :: natoms
+      logical, intent(in) :: uplw
+      integer :: i, j
+      
+      by_leaflet = .false.
+
+      do i = 1, natoms
+          
+        if (uplw(i)) then
+            
+          do j = 1, natoms
+            
+            if (atoms(i)%resid == atoms(j)%resid) then
+               
+                if (j > size(upper_leaflet, 1)) then
+                  allocate(temp(size(upper_leaflet, 1) + 100))
+                  temp(:)%id = 0
+                  temp(1:size(upper_leaflet,1),:) = atoms(1:size(upper_leaflet,1),:)
+                  if (allocated(upper_leaflet)) deallocate(upper_leaflet)
+                  call move_alloc(temp, upper_leaflet)
+                  if (allocated(temp)) deallocate(temp)
+                end if 
+                
+                if (j > size(lower_leaflet, 1)) then
+                  allocate(temp(size(lower_leaflet, 1) + 100))
+                  temp(:)%id = 0
+                  temp(1:size(lower_leaflet,1),:) = atoms(1:size(lower_leaflet,1),:)
+                  if (allocated(lower_leaflet)) deallocate(lower_leaflet)
+                  call move_alloc(temp, lower_leaflet)
+                  if (allocated(temp)) deallocate(temp)
+                end if 
+                
+                               
+                                
+
+              end if
+          end do
+        end if
+      end do
+
+    end subroutine sort_lipids_by_leaftlet
+    
+    subroutine write_pdb_frame(filename, atoms)
+        
+      implicit none
+
+        !==== Arguments ====
+        character(len=*), intent(in) :: filename
+        type(atom), intent(in)       :: atoms(:)
+
+        !==== Local variables ====
+        integer :: i, unit
+        integer :: ios
+        character(len=100) :: line
+
+        ! Open file for appending (status='unknown' allows creating if it doesn’t exist)
+        open(newunit=unit, file=filename, status='unknown', position='append', action='write', iostat=ios)
+        if (ios /= 0) then
+            print *, "Error opening file:", trim(filename)
+            return
+        end if
+
+        ! Write "MODEL" record (optional but standard for multi-frame PDBs)
+        write(unit, '(A)') 'MODEL'
+
+        ! Loop over atoms and write their info
+        do i = 1, size(atoms)
+            write(unit, '(A6, I5, 1X, A4, 1X, A3, 1X, I4, 4X, F8.3, F8.3, F8.3)') &
+                'ATOM', atoms(i)%n_atom, trim(atoms(i)%atom), trim(atoms(i)%resid), &
+                atoms(i)%n_resid, atoms(i)%x, atoms(i)%y, atoms(i)%z
+        end do
+
+        ! Write ENDMDL to separate frames
+        write(unit, '(A)') 'ENDMDL'
+
+        close(unit)
+    end subroutine write_pdb_frame
+     
     subroutine progressBar(progress)
         implicit none
         real, intent(in) :: progress
