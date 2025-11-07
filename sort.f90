@@ -280,10 +280,11 @@ program density
     character(len=80) :: srl
     character(len=80), allocatable :: temp_ndx(:)
 
-    ! Atom coordinates
-    real, allocatable :: atoms(:,:)
-    real, allocatable :: temp(:,:)
-    real, allocatable :: xv(:), yv(:), zv(:)
+    !===========================================!
+    ! Atom arrays (trajectory storage)
+    !===========================================!
+    type(atom), allocatable :: atoms(:)   ! main array storing all atoms in current frame
+    type(atom), allocatable :: temp(:)    ! temporary array used for reallocation (grow-by-100)
 
     !-----------------------------------------!
     ! Read reference group
@@ -327,38 +328,89 @@ program density
         ! PDB trajectory handling
         !-------------------------------------!
         if (traj_type == "pdb") then
-            do while (.not. next_frame .and. ierr >= 0)
-                read(1, '(A)', iostat=ierr) line
-                if (ierr /= 0) exit
 
-                if (line(1:6) == 'ATOM  ') then
-                    i_atom = i_atom + 1
-                    if (i_atom > size(atoms,1)) then
-                        allocate(temp(size(atoms,1)+100,3))
-                        temp(:,:) = 0.0
-                        temp(1:size(atoms,1),:) = atoms(1:size(atoms,1),:)
-                        if (allocated(atoms)) deallocate(atoms)
-                        call move_alloc(temp, atoms)
-                    end if
 
-                    read(line(31:38), *) atoms(i_atom,1)
-                    read(line(39:46), *) atoms(i_atom,2)
-                    read(line(47:54), *) atoms(i_atom,3)
+          !-------------------------------------!
+        ! PDB trajectory handling -> fill type(atom) array
+        !-------------------------------------!
+        if (traj_type == "pdb") then
+          do while (.not. next_frame .and. ierr >= 0)
+            read(1, '(A)', iostat=ierr) line
+            if (ierr /= 0) exit
 
-                else if (line(1:6) == 'ENDMDL' .or. line(1:3) == 'END') then
-                    next_frame = .true.
-                else if (line(1:6) == 'CRYST1') then
-                    read(line(7:15), *) box(1)
-                    read(line(16:24), *) box(2)
-                    read(line(25:33), *) box(3)
-                end if
-            end do
+            if (line(1:6) == 'ATOM  ') then
+              i_atom = i_atom + 1
+
+              ! allocate on first use
+              if (.not. allocated(atoms)) then
+                allocate(atoms(100))
+                ! zero numeric components for safety
+                atoms(:)%x = 0.0
+                atoms(:)%y = 0.0
+                atoms(:)%z = 0.0
+                atoms(:)%n_atom = 0
+                atoms(:)%n_resid = 0
+                atoms(:)%atom = ''
+                atoms(:)%resid = ''
+                atoms(:)%ident = ''
+                atoms(:)%code = ''
+              else if (i_atom > size(atoms)) then
+                allocate(temp(size(atoms) + 100))
+                ! init numeric components to avoid garbage
+                temp(:)%x = 0.0
+                temp(:)%y = 0.0
+                temp(:)%z = 0.0
+                temp(:)%n_atom = 0
+                temp(:)%n_resid = 0
+                temp(:)%atom = ''
+                temp(:)%resid = ''
+                temp(:)%ident = ''
+                temp(:)%code = ''
+                ! copy existing contents
+                temp(1:size(atoms)) = atoms(1:size(atoms))
+                if (allocated(atoms)) deallocate(atoms)
+                call move_alloc(temp, atoms)
+                if (allocated(temp)) deallocate(temp)
+              end if
+
+              ! Parse fields from fixed-column PDB line
+              ! serial number (columns 7-11)
+              read(line(7:11), *) atoms(i_atom)%n_atom
+
+              ! atom name (cols 13-16); left-justified
+              atoms(i_atom)%atom = adjustl(line(13:16))
+
+              ! residue name (cols 18-20)
+              atoms(i_atom)%resid = adjustl(line(18:20))
+
+              ! residue sequence number (cols 23-26)
+              read(line(23:26), *) atoms(i_atom)%n_resid
+
+              ! optional identifier/code (cols 17 and 27 are often used for altLoc/chain - adjust if you want)
+              atoms(i_atom)%ident = adjustl(line(17:17))
+              atoms(i_atom)%code  = adjustl(line(27:27))
+
+              ! coordinates: x (31:38), y (39:46), z (47:54)
+              read(line(31:38), *) atoms(i_atom)%x
+              read(line(39:46), *) atoms(i_atom)%y
+              read(line(47:54), *) atoms(i_atom)%z
+
+            else if (line(1:6) == 'ENDMDL' .or. line(1:3) == 'END') then
+              next_frame = .true.
+
+            else if (line(1:6) == 'CRYST1') then
+              ! CRYST1 stores box lengths (columns 7:15, 16:24, 25:33)
+              read(line(7:15), *) box(1)
+              read(line(16:24), *) box(2)
+              read(line(25:33), *) box(3)
+            end if
+          end do
         end if
 
+        ! If EOF reached after reading some atoms, make sure frame still processed
         if (ierr < 0 .and. i_atom > 0) then
-            next_frame = .true.
+          next_frame = .true.
         end if
-
         !-------------------------------------!
         ! XTC trajectory handling
         !-------------------------------------!
