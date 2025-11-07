@@ -305,7 +305,7 @@ contains
     character(len=*), intent(in) :: filename
     type(atom), intent(in) :: atoms(n_atoms)
     integer, intent(in) :: n_atoms, n_residues, frame_num
-    integer :: unit, i, ios, resid_count, current_resid
+    integer :: unit, j, i, ios, resid_count, current_resid
     logical :: new_residue
     integer, allocatable :: seen_resids(:)
     
@@ -327,8 +327,8 @@ contains
       
       ! Check if this is a new residue
       new_residue = .true.
-      do unit = 1, resid_count
-        if (seen_resids(unit) == current_resid) then
+      do j = 1, resid_count
+        if (seen_resids(j) == current_resid) then
           new_residue = .false.
           exit
         end if
@@ -591,13 +591,15 @@ program MEMBRANE_SORTING
 
     ! Write partitions (first N residues from each leaflet)
     do i = 1, n_partitions
-      ! Upper leaflet
+          ! Upper leaflet
       write(filename, '(A,"_Upper_L",I0,".pdb")') trim(output_prefix), partitions(i)
-      call write_partition_by_residues(filename, upper_leaflet, n_upper, partitions(i), frame)
+      call write_partition_by_residues(filename, upper_leaflet, size(upper_leaflet), partitions(i), frame)
 
       ! Lower leaflet
       write(filename, '(A,"_Lower_L",I0,".pdb")') trim(output_prefix), partitions(i)
-      call write_partition_by_residues(filename, lower_leaflet, n_lower, partitions(i), frame)
+      call write_partition_by_residues(filename, lower_leaflet, size(lower_leaflet), partitions(i), frame)
+          
+      
     end do
 
     call progressBar(real(frame) / 100.0)  ! Adjust based on known frame count
