@@ -440,7 +440,7 @@ program density
             
             if (atom_id(i) == atom_id(j)) cycle
 
-
+            
       
           end do
 
