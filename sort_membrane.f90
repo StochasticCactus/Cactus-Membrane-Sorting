@@ -418,19 +418,20 @@ contains
 
   subroutine help()
     print *, "Membrane Partitioning Tool"
-    print *, "Usage: program -f <trajectory> -s <structure> -sel <atom> -partitions <n1,n2,n3...> -o <output>"
+    print *, "Usage: program -f <trajectory> -s <structure> -sel <atom> -ref <atom> -partitions <n1,n2,n3...> -o <output>"
     print *, ""
     print *, "Options:"
     print *, "  -f            Trajectory file (.pdb or .xtc)"
     print *, "  -s            Structure file (.pdb)"
-    print *, "  -sel          Selection atom name (e.g., P for phosphate)"
+    print *, "  -sel          Selection atom name for lipids (e.g., P for phosphate)"
+    print *, "  -ref          Reference atom name for center calculation (e.g., CA for backbone)"
     print *, "  -partitions   Comma-separated partition sizes (e.g., 10,32,64)"
     print *, "  -o            Output prefix"
     print *, "  -h, --help    Show this help"
   end subroutine help
 
-  subroutine get_arguments(traj, structure, sel_atom, output_prefix, partitions, n_partitions)
-    character(len=200), intent(out) :: traj, structure, sel_atom, output_prefix
+  subroutine get_arguments(traj, structure, sel_atom, ref_atom, output_prefix, partitions, n_partitions)
+    character(len=200), intent(out) :: traj, structure, sel_atom, ref_atom, output_prefix
     integer, allocatable, intent(out) :: partitions(:)
     integer, intent(out) :: n_partitions
     character(len=200) :: arg, part_str
@@ -462,6 +463,10 @@ contains
           
         case("-sel")
           call get_command_argument(i+1, sel_atom)
+          i = i + 2
+          
+        case("-ref")
+          call get_command_argument(i+1, ref_atom)
           i = i + 2
           
         case("-o")
@@ -509,7 +514,7 @@ program MEMBRANE_SORTING
   real :: box(3)
   real, allocatable :: distances(:)
   real :: ref_center(3), coords(3)
-  character(len=200) :: traj, structure, sel_atom, output_prefix
+  character(len=200) :: traj, structure, sel_atom, ref_atom, output_prefix
   character(len=256) :: line, filename
   logical, allocatable :: uplw(:)
   type(atom), allocatable :: atoms(:), sorted_atoms(:)
@@ -518,7 +523,7 @@ program MEMBRANE_SORTING
   logical :: next_frame
 
   ! Get command line arguments
-  call get_arguments(traj, structure, sel_atom, output_prefix, partitions, n_partitions)
+  call get_arguments(traj, structure, sel_atom, ref_atom, output_prefix, partitions, n_partitions)
 
   print *, "Loading structure from: ", trim(structure)
   call load_pdb_structure(structure, atoms, n_atoms, ierr)
@@ -526,6 +531,7 @@ program MEMBRANE_SORTING
 
   print *, "Processing trajectory: ", trim(traj)
   print *, "Selection atom: ", trim(sel_atom)
+  print *, "Reference atom: ", trim(ref_atom)
   print *, "Number of atoms: ", n_atoms
 
   ! Allocate working arrays
@@ -573,8 +579,8 @@ program MEMBRANE_SORTING
 
     if (ierr < 0 .and. i_atom == 0) exit
 
-    ! Calculate geometric center of reference
-    call geometric_center(atoms, n_atoms, sel_atom, ref_center)
+    ! Calculate geometric center of reference atoms (e.g., CA for peptide backbone)
+    call geometric_center(atoms, n_atoms, ref_atom, ref_center)
 
     ! Calculate distances only for selection atoms (e.g., phosphorus)
     do i = 1, n_atoms
