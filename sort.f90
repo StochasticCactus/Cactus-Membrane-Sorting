@@ -1,0 +1,341 @@
+module tools
+
+  use, intrinsic :: iso_fortran_env, only: wp => real64
+  
+  implicit none
+
+  real(wp), parameter :: tol = 1.0e-6_wp
+
+contains
+
+  implicit none
+
+contains
+    
+      
+    function PBCdistance(a, b, box, xy) result(dist)
+
+            real :: a(:), b(:), box(:)
+            real :: dx, dy, dz, dist
+            logical :: xy
+            
+            dx = abs(a(1) - b(1))
+            dx = min(dx, abs(box(1) - dx))
+
+            dy = abs(a(2) - b(2))
+            dy = min(dy, abs(box(2) - dy))
+
+            dz = abs(a(3) - b(3))
+            dz = min(dz, abs(box(3) - dz))
+          
+            if (xy) then
+              
+              dist = sqrt(dx ** 2 + dy ** 2)
+            
+            else
+
+              dist = sqrt(dx ** 2 + dy ** 2 + dz ** 2)
+            
+            end if
+
+    end function PBCdistance    
+    
+    subroutine sort_heads(coords, atom_ids, box, n_atoms)
+        
+        integer, intent(in) :: n_atoms
+        integer, intent(in) :: atom_ids(:)
+        real, intent(in) :: coords(:, :), box(:)
+        logical, allocatable, intent(out) uplw(:)
+
+        allocate(uplw(n_atoms))
+
+        uplw = .false.
+      
+        do i = 1 n_atoms
+            
+            if (coords(i, 3) >= real(box(2) / 2)) uplw(i) = .true.
+
+        end do
+
+    end subroutine sort_heads
+
+    subroutine progressBar(progress)
+        implicit none
+        real, intent(in) :: progress
+        integer :: PBWIDTH, lpad, rpad
+        character(len=60) :: PBSTR, CTPBSTR
+
+        PBWIDTH = 60
+        PBSTR = "||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
+
+        if (progress < 0.0) then
+            lpad = 0
+        else if (progress > 1.0) then
+            lpad = PBWIDTH
+        else
+            lpad = int(progress * PBWIDTH)
+        end if
+
+        rpad = PBWIDTH - lpad
+
+        if (lpad + rpad /= PBWIDTH) then
+            lpad = PBWIDTH - rpad
+        end if
+
+        CTPBSTR = PBSTR(1:lpad)
+        if (rpad > 0) CTPBSTR(lpad+1:lpad+rpad) = ' '
+
+        write(*,'(a, a, f5.1, a2, a1, a1)', advance="no") char(13), ' progress: ', progress*100, '%'
+        write(*,"(A)", advance="no") "["
+        write(*,"(A)", advance="no") CTPBSTR
+        write(*,"(A)", advance="no") "]"
+        flush(6)
+    end subroutine progressBar
+
+    subroutine get_arguments(traj, index1, file_name, npoints)
+        character(len=80), intent(out) :: traj, index1, sel, file_name
+        character(len=80) :: arg
+        integer, intent(out) :: npoints
+        integer :: i, nargs
+        integer :: ios = 0
+
+        nargs = command_argument_count()
+
+        if (nargs == 0) then
+            call help()
+            stop
+        end if
+
+        ! Check for help flag
+        do i = 1, nargs
+            call get_command_argument(i, arg)
+            if (arg == "-h" .or. arg == "--help") then
+                call help()
+                stop
+            end if
+        end do
+
+        ! Parse arguments
+        i = 1
+        do while (i <= nargs)
+            call get_command_argument(i, arg)
+
+            if (arg == "-f") then
+                if (i+1 <= nargs) then
+                    call get_command_argument(i+1, traj)
+                    i = i + 2
+                else
+                    write(*, '(A)') 'Error: -f requires an argument'
+                    stop
+                end if
+           else if (arg == "-sel") then
+                if (i+1 <= nargs) then
+                    call get_command_argument(i+1, sel)
+                    i = i + 2
+                else
+                    write(*, '(A)') 'Error: -sel requires an argument'
+                    stop
+                end if
+            else if (arg == "-npoints") then
+            
+                if (i+1 <= nargs) then
+                call get_command_argument(i+1, arg)
+                read(arg, *, iostat=ios) npoints
+                if (ios /= 0) then
+                    write(*, '(A)') 'Error: -npoints requires an integer value'
+                    stop
+                end if
+                i = i + 2
+            else
+                write(*, '(A)') 'Error: -npoints requires an argument'
+                stop
+            else if (arg == "-o") then
+                if (i+1 <= nargs) then
+                    call get_command_argument(i+1, file_name)
+                    i = i + 2
+                else
+                    write(*, '(A)') 'Error: -o requires an argument'
+                    stop
+                end if
+            end if
+        end do
+
+    end subroutine get_arguments
+  
+program density
+
+    use gmxfort_trajectory
+    use gmxfort_utils
+    use tools
+
+    implicit none
+
+    !-----------------------------------------!
+    ! Variable declarations
+    !-----------------------------------------!
+    ! Loop counters
+    integer :: i, j, k, frame
+
+    ! counts
+    
+    integer :: counts, npoints
+    integer :: ncells
+    
+    integer :: sel_count, i_atom, pairs_count
+    integer :: current_pos, last_pos
+    integer :: file_size
+    integer :: ios, ierr
+
+    ! Logical flags
+    logical :: next_frame
+
+    ! Real variables
+    real :: dist
+    real :: box(3)
+    real :: full_box(3,3)
+
+    ! Character arrays
+    character(len=80), allocatable :: sel_group(:)
+    character(len=80), allocatable :: ref_group(:)
+    character(len=80) :: line
+    character(len=80) :: srl
+    character(len=80), allocatable :: temp_ndx(:)
+
+    ! Atom coordinates
+    real, allocatable :: atoms(:,:)
+    real, allocatable :: temp(:,:)
+    real, allocatable :: xv(:), yv(:), zv(:)
+
+    !-----------------------------------------!
+    ! Read reference group
+    !-----------------------------------------!
+    open(unit=2, file=srl, status="old", action="read")
+    i = 1
+    ios = 0
+    do while (ios == 0)
+        if (i > size(ref_group)) then
+            allocate(temp_ndx(size(sel_group) + 100))
+            temp_ndx(1:size(sel_group)) = sel_group
+            if (allocated(sel_group)) deallocate(sel_group)
+            call move_alloc(temp_ndx, sel_group)
+        end if
+
+        read(2, *, iostat=ios) sel_group(i)
+        if (ios == 0) i = i + 1
+    end do
+    close(2)
+
+    sel_count = i - 1
+    i_atom = 0
+    ierr = 0
+    frame = 0
+    next_frame = .false.
+    current_pos = 0
+    last_pos = 0
+    dist = 0.0
+
+    !-----------------------------------------!
+    ! Main frame reading loop
+    !-----------------------------------------!
+    do while (ierr >= 0)
+        ios = 0
+        next_frame = .false.
+        i_atom = 0
+        frame = frame + 1
+        pairs_count = 0
+
+        !-------------------------------------!
+        ! PDB trajectory handling
+        !-------------------------------------!
+        if (traj_type == "pdb") then
+            do while (.not. next_frame .and. ierr >= 0)
+                read(1, '(A)', iostat=ierr) line
+                if (ierr /= 0) exit
+
+                if (line(1:6) == 'ATOM  ') then
+                    i_atom = i_atom + 1
+                    if (i_atom > size(atoms,1)) then
+                        allocate(temp(size(atoms,1)+100,3))
+                        temp(:,:) = 0.0
+                        temp(1:size(atoms,1),:) = atoms(1:size(atoms,1),:)
+                        if (allocated(atoms)) deallocate(atoms)
+                        call move_alloc(temp, atoms)
+                    end if
+
+                    read(line(31:38), *) atoms(i_atom,1)
+                    read(line(39:46), *) atoms(i_atom,2)
+                    read(line(47:54), *) atoms(i_atom,3)
+
+                else if (line(1:6) == 'ENDMDL' .or. line(1:3) == 'END') then
+                    next_frame = .true.
+                else if (line(1:6) == 'CRYST1') then
+                    read(line(7:15), *) box(1)
+                    read(line(16:24), *) box(2)
+                    read(line(25:33), *) box(3)
+                end if
+            end do
+        end if
+
+        if (ierr < 0 .and. i_atom > 0) then
+            next_frame = .true.
+        end if
+
+        !-------------------------------------!
+        ! XTC trajectory handling
+        !-------------------------------------!
+        if (traj_type == "xtc") then
+            frame = frame + trj%read_next(1)
+            i_atom = trj%natoms()
+
+            if (.not. allocated(atoms) .or. size(atoms,1) < i_atom) then
+                if (allocated(atoms)) deallocate(atoms)
+                allocate(atoms(i_atom,3))
+            end if
+
+            do k = 1, i_atom
+                atoms(k,:) = trj%x(1,k) * 10.0
+            end do
+
+            full_box = trj%box(1)
+            box(1) = sqrt(full_box(1,1)**2 + full_box(1,2)**2 + full_box(1,3)**2) * 10.0
+            box(2) = sqrt(full_box(2,1)**2 + full_box(2,2)**2 + full_box(2,3)**2) * 10.0
+            box(3) = sqrt(full_box(3,1)**2 + full_box(3,2)**2 + full_box(3,3)**2) * 10.0
+        end if
+        
+        
+        do i = 1, natoms
+          
+          do j = i + 1 natoms - 1
+            
+            if (atom_id(i) == atom_id(j)) cycle
+
+
+      
+          end do
+
+        end do
+
+        !-------------------------------------!
+        ! Progress bar handling               !
+        !-------------------------------------!
+        if (traj_type == "pdb") inquire(1,pos=current_pos)
+        if (traj_type == "xtc") then
+            file_size = trj%NFRAMES
+            current_pos = frame
+        end if
+
+        call progressBar(real(current_pos)/real(file_size))
+        last_pos = current_pos
+
+        if ((frame >= trj%NFRAMES) .and. (traj_type == 'xtc')) ierr = -1
+        if (ierr < 0) exit
+    end do
+
+    !-----------------------------------------!
+    ! Cleanup
+    !-----------------------------------------!
+
+    if (allocated(sel_group)) deallocate(sel_group)
+    close(1)
+
+end program density
