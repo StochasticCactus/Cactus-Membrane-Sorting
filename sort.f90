@@ -8,10 +8,64 @@ module tools
         character(len=50) :: atom, resid, ident, code
         real ::  x, y, z
         integer :: n_atom, n_resid
-    
+        
      end type atom
 
 contains
+
+      subroutine sort_indices_by_values(values, indices)
+        real, intent(in)  :: values(:)
+        integer, intent(inout) :: indices(:)
+        integer :: i, j, tmp
+        do i = 1, size(indices) - 1
+            do j = i + 1, size(indices)
+                
+                if (values(i) == 0) indices(i) = 0    
+
+                if (values(indices(j)) < values(indices(i))) then
+                    tmp = indices(i)
+                    indices(i) = indices(j)
+                    indices(j) = tmp
+                end if
+            end do
+        end do
+    end subroutine sort_indices_by_values
+
+  subroutine sort_atoms(atoms, n_atoms, distances, sorted_atoms)
+ 
+      integer :: i, j 
+      integer, allocatable :: indices(:) 
+      integer, intent(in) :: n_atoms 
+      real, intent(in) :: distances  
+      type(atom), intent(in) :: atoms
+      type(atom), intent(out) :: sorted_atoms
+
+      allocate(indices(n_atoms))
+      allocate(sorted_atoms(n_atoms))
+      allocate(clean_indeices(count(indices /= 0)))
+      sorted_atoms(:).atoms = " "
+
+      call sort_indices_by_values(distances, indices)
+      
+      clean_indices = pack(indices, mask = indices /= 0)
+
+      do i = 1, maxval(clean_indices) - 1
+        
+        if (any(clean_indices == i)) then  
+          do j = 1, n_atoms
+              
+              if (atoms(clean_indices(j).resid /= i)) exit
+              if (sorted_atoms(j) /= " ") cycle
+              if (sorted_atoms(j) == " ") sorted_atoms(j) = atoms(j)
+
+          end do  
+        end if
+      end do
+
+
+  end subroutine sort_atoms
+
+
   subroutine load_pdb_structure(filename, atoms, n_atoms, ierr)
       implicit none
       character(len=*), intent(in) :: filename
@@ -97,10 +151,9 @@ contains
 
 
               
-    function PBCdistance(a, b, box, xy) result(dist)
+    function PBCdistance(a, b, box) result(dist)
             real :: a(:), b(:), box(:)
             real :: dx, dy, dz, dist
-            logical :: xy
             
             dx = abs(a(1) - b(1))
             dx = min(dx, abs(box(1) - dx))
@@ -110,16 +163,8 @@ contains
 
             dz = abs(a(3) - b(3))
             dz = min(dz, abs(box(3) - dz))
-          
-            if (xy) then
-              
-              dist = sqrt(dx ** 2 + dy ** 2)
-            
-            else
 
-              dist = sqrt(dx ** 2 + dy ** 2 + dz ** 2)
-            
-            end if
+            dist = sqrt(dx ** 2 + dy ** 2 + dz ** 2)
     end function PBCdistance    
     
     subroutine sort_heads(atoms, box, n_atoms, sel_atom, uplw)
@@ -183,16 +228,16 @@ contains
 
     end subroutine sort_lipids_by_leaftlet
     
-    subroutine write_pdb_frame(filename, atoms)
+    subroutine write_pdb_frame(filename, atoms, unit)
         
       implicit none
 
         !==== Arguments ====
         character(len=*), intent(in) :: filename
         type(atom), intent(in)       :: atoms(:)
-
+        integer, intent(in) :: unit
         !==== Local variables ====
-        integer :: i, unit
+        integer :: i
         integer :: ios
         character(len=100) :: line
 
@@ -350,7 +395,7 @@ program SORTING
     logical :: next_frame
 
     ! Real variables
-    real :: dist
+    real :: dists
     real :: coords(3)
     real :: box(3)
     real :: full_box(3,3)
@@ -399,25 +444,24 @@ program SORTING
     next_frame = .false.
     current_pos = 0
     last_pos = 0
-    dist = 0.0
 
     !-----------------------------------------!
     ! Main frame reading loop
     !-----------------------------------------!
     do while (ierr >= 0)
+
         ios = 0
         next_frame = .false.
         i_atom = 0
         frame = frame + 1
         pairs_count = 0
-
+        dists(:) = 0.0
+  
         !-------------------------------------!
         ! PDB trajectory handling
         !-------------------------------------!
         if (traj_type == "pdb") then
-
-
-          !-------------------------------------!
+        !-------------------------------------!
         ! PDB trajectory handling -> fill type(atom) array
         !-------------------------------------!
         if (traj_type == "pdb") then
@@ -523,18 +567,81 @@ program SORTING
             box(3) = sqrt(full_box(3,1)**2 + full_box(3,2)**2 + full_box(3,3)**2) * 10.0
         end if
         
-        
-        do i = 1, natoms
-          
-          do j = i + 1 natoms - 1
-            
-            if (atom_id(i) == atom_id(j)) cycle
+        call geometric_center(atoms, atomtype, geometric_center)
 
+        do i = 1 natoms
             
+            if (any(ref_atoms.id == atoms(i).id)) cycle
+            if (.not. any(lipid_types == atoms(i).resid)) cycle
+            if (.not. atoms(i).atom == selection) cycle           
+
+            coords2(1) = atoms(i).x
+            coords2(2) = atoms(i).y
+            coords2(3) = atoms(i).z
+
+            dists(i) = PBCdistance(coords1, geometric_center, box)
+          
+        end do
       
-          end do
+        call sort_atoms(atoms, n_atoms, distances, sorted_atoms)
+        call sort_heads(sorted_atoms, box, n_atoms, sel_atom, uplw)
+        call sort_lipids_by_leaflet(sorted_atoms, natoms, uplw, is_upper_leaflet, is_lower_leaflet) 
+          
+    allocate(unique_resids(n))
+    n_unique = 0
+
+    ! Build unique residue list and remap atoms
+    do i = 1, n
+        found = .false.
+        do j = 1, n_unique
+            if (sorted_atoms(i)%resid == unique_resids(j)) then
+                found = .true.
+                exit
+            end if
+        end do
+
+        if (.not. found) then
+            n_unique = n_unique + 1
+            unique_resids(n_unique) = sorted_atoms(i)%resid
+        end if
+
+        ! Assign new resid to the atom
+        do j = 1, n_unique
+            if (sorted_atoms(i)%resid == unique_resids(j)) then
+                sorted_atoms(i)%resid = j
+                exit
+            end if
+        end do
+    end do
+
+
+        do i = 1, n_atoms
+          
+          if (is_upper_leaflet(i)) upper_leaflet(i) = sorted_atoms(i)
+
+          if (is_lower_leaflet(i)) lower_leaflet(i) = sorted_atoms(i)
+        
+        end do
+
+  
+        !Upper L10
+        
+        do i = 1, npartitions
+
+           write(filename, '("Upper_L", I0, ".pdb")') partitions(i)
+           
+           mindex = count(upper_leaflet.resid <= partitions(i))
+
+           call write_pdb_frame(filename, upper_leaflet(:mindex), i)
+
+           write(filename, '("Lower_L", I0, ".pdb")') partitions(i) 
+                    
+           mindex = count(upper_leaflet.resid <= partitions(i))
+
+           call write_pdb_frame(filename, lower_leaflet(:mindex), i)
 
         end do
+
 
         !-------------------------------------!
         ! Progress bar handling               !

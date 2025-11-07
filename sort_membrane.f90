@@ -1,0 +1,624 @@
+module tools
+
+  implicit none
+
+  type atom
+    character(len=50) :: atom, resid, ident, code
+    real :: x, y, z
+    integer :: n_atom, n_resid
+  end type atom
+
+contains
+
+  subroutine sort_indices_by_values(values, indices, n)
+    integer, intent(in) :: n
+    real, intent(in) :: values(n)
+    integer, intent(inout) :: indices(n)
+    integer :: i, j, tmp
+    real :: val_i, val_j
+    
+    do i = 1, n - 1
+      do j = i + 1, n
+        if (indices(i) == 0 .or. indices(j) == 0) cycle
+        
+        val_i = values(indices(i))
+        val_j = values(indices(j))
+        
+        if (val_j < val_i) then
+          tmp = indices(i)
+          indices(i) = indices(j)
+          indices(j) = tmp
+        end if
+      end do
+    end do
+  end subroutine sort_indices_by_values
+
+  subroutine sort_lipids_by_distance(atoms, n_atoms, distances, sel_atom, sorted_atoms)
+    integer, intent(in) :: n_atoms
+    real, intent(in) :: distances(n_atoms)
+    character(len=*), intent(in) :: sel_atom
+    type(atom), intent(in) :: atoms(n_atoms)
+    type(atom), intent(out) :: sorted_atoms(n_atoms)
+    integer, allocatable :: resid_indices(:), unique_resids(:)
+    real, allocatable :: resid_distances(:)
+    integer :: i, j, n_lipids, lipid_idx, atom_idx
+    logical :: found
+    
+    ! First, identify unique residues that have the selection atom
+    n_lipids = 0
+    allocate(unique_resids(n_atoms))
+    allocate(resid_distances(n_atoms))
+    
+    do i = 1, n_atoms
+      if (trim(atoms(i)%atom) /= trim(sel_atom)) cycle
+      if (distances(i) == 0.0) cycle
+      
+      found = .false.
+      do j = 1, n_lipids
+        if (atoms(i)%n_resid == unique_resids(j)) then
+          found = .true.
+          exit
+        end if
+      end do
+      
+      if (.not. found) then
+        n_lipids = n_lipids + 1
+        unique_resids(n_lipids) = atoms(i)%n_resid
+        resid_distances(n_lipids) = distances(i)
+      end if
+    end do
+    
+    ! Create indices for sorting
+    allocate(resid_indices(n_lipids))
+    do i = 1, n_lipids
+      resid_indices(i) = i
+    end do
+    
+    ! Sort residues by distance
+    call sort_indices_by_values(resid_distances, resid_indices, n_lipids)
+    
+    ! Now rebuild the sorted_atoms array with all atoms from sorted residues
+    atom_idx = 0
+    do lipid_idx = 1, n_lipids
+      ! Get the residue ID for this sorted position
+      i = resid_indices(lipid_idx)
+      
+      ! Add all atoms from this residue
+      do j = 1, n_atoms
+        if (atoms(j)%n_resid == unique_resids(i)) then
+          atom_idx = atom_idx + 1
+          sorted_atoms(atom_idx) = atoms(j)
+        end if
+      end do
+    end do
+    
+    deallocate(resid_indices, unique_resids, resid_distances)
+  end subroutine sort_lipids_by_distance
+
+  subroutine load_pdb_structure(filename, atoms, n_atoms, ierr)
+    implicit none
+    character(len=*), intent(in) :: filename
+    type(atom), allocatable, intent(out) :: atoms(:)
+    integer, intent(out) :: n_atoms, ierr
+    character(len=256) :: line
+    integer :: unit, ios, count, capacity
+    type(atom), allocatable :: tmp(:)
+
+    ierr = 0
+    n_atoms = 0
+    capacity = 100
+
+    open(newunit=unit, file=filename, status='old', action='read', iostat=ios)
+    if (ios /= 0) then
+      print *, "Error opening PDB file:", trim(filename)
+      ierr = 1
+      return
+    end if
+
+    allocate(tmp(capacity))
+    count = 0
+
+    do
+      read(unit,'(A)',iostat=ios) line
+      if (ios /= 0) exit
+
+      if (line(1:6) == 'ATOM  ' .or. line(1:6) == 'HETATM') then
+        count = count + 1
+        if (count > capacity) then
+          call grow_atom_array(tmp, 100)
+          capacity = size(tmp)
+        end if
+
+        read(line(7:11),*,iostat=ios) tmp(count)%n_atom
+        tmp(count)%atom  = adjustl(line(13:16))
+        tmp(count)%resid = adjustl(line(18:20))
+        read(line(23:26),*,iostat=ios) tmp(count)%n_resid
+        tmp(count)%ident = adjustl(line(17:17))
+        tmp(count)%code  = adjustl(line(27:27))
+        read(line(31:38),*,iostat=ios) tmp(count)%x
+        read(line(39:46),*,iostat=ios) tmp(count)%y
+        read(line(47:54),*,iostat=ios) tmp(count)%z
+      end if
+    end do
+    
+    close(unit)
+    n_atoms = count
+    allocate(atoms(n_atoms))
+    atoms = tmp(1:n_atoms)
+    deallocate(tmp)
+  end subroutine load_pdb_structure
+
+  subroutine grow_atom_array(array, increment)
+    implicit none
+    type(atom), allocatable, intent(inout) :: array(:)
+    integer, intent(in) :: increment
+    type(atom), allocatable :: tmp(:)
+    integer :: oldsize, newsize
+
+    if (.not. allocated(array)) then
+      allocate(array(increment))
+      return
+    end if
+
+    oldsize = size(array)
+    newsize = oldsize + increment
+    allocate(tmp(newsize))
+    tmp(1:oldsize) = array
+    tmp(oldsize+1:newsize)%atom  = ''
+    tmp(oldsize+1:newsize)%resid = ''
+    tmp(oldsize+1:newsize)%ident = ''
+    tmp(oldsize+1:newsize)%code  = ''
+    tmp(oldsize+1:newsize)%x = 0.0
+    tmp(oldsize+1:newsize)%y = 0.0
+    tmp(oldsize+1:newsize)%z = 0.0
+    tmp(oldsize+1:newsize)%n_atom = 0
+    tmp(oldsize+1:newsize)%n_resid = 0
+    call move_alloc(tmp, array)
+  end subroutine grow_atom_array
+
+  function PBCdistance(a, b, box) result(dist)
+    real, intent(in) :: a(3), b(3), box(3)
+    real :: dx, dy, dz, dist
+    
+    dx = abs(a(1) - b(1))
+    dx = min(dx, box(1) - dx)
+
+    dy = abs(a(2) - b(2))
+    dy = min(dy, box(2) - dy)
+
+    dz = abs(a(3) - b(3))
+    dz = min(dz, box(3) - dz)
+
+    dist = sqrt(dx**2 + dy**2 + dz**2)
+  end function PBCdistance
+
+  subroutine sort_heads(atoms, n_atoms, box, sel_atom, uplw)
+    type(atom), intent(in) :: atoms(n_atoms)
+    integer, intent(in) :: n_atoms
+    real, intent(in) :: box(3)
+    character(len=*), intent(in) :: sel_atom
+    logical, intent(out) :: uplw(n_atoms)
+    integer :: i
+
+    uplw = .false.
+    
+    do i = 1, n_atoms
+      if (trim(atoms(i)%atom) == trim(sel_atom)) then
+        if (atoms(i)%z >= (box(3) / 2.0)) then
+          uplw(i) = .true.
+        end if
+      end if
+    end do
+  end subroutine sort_heads
+
+  subroutine sort_lipids_by_leaflet(atoms, natoms, uplw, upper_leaflet, lower_leaflet, n_upper, n_lower)
+    type(atom), intent(in) :: atoms(natoms)
+    integer, intent(in) :: natoms
+    logical, intent(in) :: uplw(natoms)
+    type(atom), allocatable, intent(out) :: upper_leaflet(:), lower_leaflet(:)
+    integer, intent(out) :: n_upper, n_lower
+    integer :: i, j, up_idx, low_idx
+    integer, allocatable :: processed_resids(:)
+    integer :: n_processed
+    logical :: already_processed
+
+    ! Count unique lipids in each leaflet
+    allocate(processed_resids(natoms))
+    processed_resids = 0
+    n_processed = 0
+    n_upper = 0
+    n_lower = 0
+
+    do i = 1, natoms
+      already_processed = .false.
+      do j = 1, n_processed
+        if (atoms(i)%n_resid == processed_resids(j)) then
+          already_processed = .true.
+          exit
+        end if
+      end do
+
+      if (.not. already_processed) then
+        n_processed = n_processed + 1
+        processed_resids(n_processed) = atoms(i)%n_resid
+        
+        if (uplw(i)) then
+          n_upper = n_upper + 1
+        else
+          n_lower = n_lower + 1
+        end if
+      end if
+    end do
+
+    ! Allocate leaflet arrays
+    allocate(upper_leaflet(n_upper * 50))  ! Estimate atoms per lipid
+    allocate(lower_leaflet(n_lower * 50))
+    
+    up_idx = 0
+    low_idx = 0
+    processed_resids = 0
+    n_processed = 0
+
+    do i = 1, natoms
+      already_processed = .false.
+      do j = 1, n_processed
+        if (atoms(i)%n_resid == processed_resids(j)) then
+          already_processed = .true.
+          exit
+        end if
+      end do
+
+      if (.not. already_processed) then
+        n_processed = n_processed + 1
+        processed_resids(n_processed) = atoms(i)%n_resid
+
+        ! Add all atoms of this residue to appropriate leaflet
+        do j = 1, natoms
+          if (atoms(j)%n_resid == atoms(i)%n_resid) then
+            if (uplw(i)) then
+              up_idx = up_idx + 1
+              upper_leaflet(up_idx) = atoms(j)
+            else
+              low_idx = low_idx + 1
+              lower_leaflet(low_idx) = atoms(j)
+            end if
+          end if
+        end do
+      end if
+    end do
+
+    deallocate(processed_resids)
+  end subroutine sort_lipids_by_leaflet
+
+  subroutine geometric_center(atoms, n_atoms, sel_atom, center)
+    type(atom), intent(in) :: atoms(n_atoms)
+    integer, intent(in) :: n_atoms
+    character(len=*), intent(in) :: sel_atom
+    real, intent(out) :: center(3)
+    integer :: i, count
+
+    center = 0.0
+    count = 0
+
+    do i = 1, n_atoms
+      if (trim(atoms(i)%atom) == trim(sel_atom)) then
+        center(1) = center(1) + atoms(i)%x
+        center(2) = center(2) + atoms(i)%y
+        center(3) = center(3) + atoms(i)%z
+        count = count + 1
+      end if
+    end do
+
+    if (count > 0) then
+      center = center / real(count)
+    end if
+  end subroutine geometric_center
+
+  subroutine write_partition_by_residues(filename, atoms, n_atoms, n_residues, frame_num)
+    implicit none
+    character(len=*), intent(in) :: filename
+    type(atom), intent(in) :: atoms(n_atoms)
+    integer, intent(in) :: n_atoms, n_residues, frame_num
+    integer :: unit, i, ios, resid_count, current_resid
+    logical :: new_residue
+    integer, allocatable :: seen_resids(:)
+    
+    open(newunit=unit, file=filename, status='unknown', position='append', action='write', iostat=ios)
+    if (ios /= 0) then
+      print *, "Error opening file:", trim(filename)
+      return
+    end if
+
+    write(unit, '(A,I5)') 'MODEL ', frame_num
+
+    allocate(seen_resids(n_residues))
+    seen_resids = 0
+    resid_count = 0
+
+    ! Write atoms from first n_residues unique residues
+    do i = 1, n_atoms
+      current_resid = atoms(i)%n_resid
+      
+      ! Check if this is a new residue
+      new_residue = .true.
+      do unit = 1, resid_count
+        if (seen_resids(unit) == current_resid) then
+          new_residue = .false.
+          exit
+        end if
+      end do
+      
+      ! If new residue, increment counter
+      if (new_residue) then
+        resid_count = resid_count + 1
+        if (resid_count > n_residues) exit
+        seen_resids(resid_count) = current_resid
+      end if
+      
+      ! Write atom if we're still within the residue limit
+      if (resid_count <= n_residues) then
+        write(unit, '(A6,I5,1X,A4,1X,A3,1X,A1,I4,A1,3X,3F8.3)') &
+          'ATOM  ', atoms(i)%n_atom, trim(atoms(i)%atom), trim(atoms(i)%resid), &
+          trim(atoms(i)%ident), atoms(i)%n_resid, trim(atoms(i)%code), &
+          atoms(i)%x, atoms(i)%y, atoms(i)%z
+      end if
+    end do
+
+    write(unit, '(A)') 'ENDMDL'
+    deallocate(seen_resids)
+    close(unit)
+  end subroutine write_partition_by_residues
+
+  subroutine write_pdb_frame(filename, atoms, n_atoms, frame_num)
+    implicit none
+    character(len=*), intent(in) :: filename
+    type(atom), intent(in) :: atoms(n_atoms)
+    integer, intent(in) :: n_atoms, frame_num
+    integer :: unit, i, ios
+
+    open(newunit=unit, file=filename, status='unknown', position='append', action='write', iostat=ios)
+    if (ios /= 0) then
+      print *, "Error opening file:", trim(filename)
+      return
+    end if
+
+    write(unit, '(A,I5)') 'MODEL ', frame_num
+
+    do i = 1, n_atoms
+      write(unit, '(A6,I5,1X,A4,1X,A3,1X,A1,I4,A1,3X,3F8.3)') &
+        'ATOM  ', atoms(i)%n_atom, trim(atoms(i)%atom), trim(atoms(i)%resid), &
+        trim(atoms(i)%ident), atoms(i)%n_resid, trim(atoms(i)%code), &
+        atoms(i)%x, atoms(i)%y, atoms(i)%z
+    end do
+
+    write(unit, '(A)') 'ENDMDL'
+    close(unit)
+  end subroutine write_pdb_frame
+
+  subroutine progressBar(progress)
+    implicit none
+    real, intent(in) :: progress
+    integer :: PBWIDTH, lpad, rpad
+    character(len=60) :: PBSTR, CTPBSTR
+
+    PBWIDTH = 60
+    PBSTR = "||||||||||||||||||||||||||||||||||||||||||||||||||||||||||||"
+
+    lpad = max(0, min(PBWIDTH, int(progress * PBWIDTH)))
+    rpad = PBWIDTH - lpad
+
+    CTPBSTR = PBSTR(1:lpad)
+    if (rpad > 0) CTPBSTR(lpad+1:lpad+rpad) = ' '
+
+    write(*,'(a,a,f5.1,a)', advance="no") char(13), ' Progress: ', progress*100, '% ['
+    write(*,"(A)", advance="no") CTPBSTR
+    write(*,"(A)", advance="no") "]"
+    flush(6)
+  end subroutine progressBar
+
+  subroutine help()
+    print *, "Membrane Partitioning Tool"
+    print *, "Usage: program -f <trajectory> -s <structure> -sel <atom> -partitions <n1,n2,n3...> -o <output>"
+    print *, ""
+    print *, "Options:"
+    print *, "  -f            Trajectory file (.pdb or .xtc)"
+    print *, "  -s            Structure file (.pdb)"
+    print *, "  -sel          Selection atom name (e.g., P for phosphate)"
+    print *, "  -partitions   Comma-separated partition sizes (e.g., 10,32,64)"
+    print *, "  -o            Output prefix"
+    print *, "  -h, --help    Show this help"
+  end subroutine help
+
+  subroutine get_arguments(traj, structure, sel_atom, output_prefix, partitions, n_partitions)
+    character(len=200), intent(out) :: traj, structure, sel_atom, output_prefix
+    integer, allocatable, intent(out) :: partitions(:)
+    integer, intent(out) :: n_partitions
+    character(len=200) :: arg, part_str
+    integer :: i, nargs, ios, comma_pos, start_pos
+    
+    nargs = command_argument_count()
+    
+    if (nargs == 0) then
+      call help()
+      stop
+    end if
+
+    i = 1
+    do while (i <= nargs)
+      call get_command_argument(i, arg)
+      
+      select case(trim(arg))
+        case("-h", "--help")
+          call help()
+          stop
+          
+        case("-f")
+          call get_command_argument(i+1, traj)
+          i = i + 2
+          
+        case("-s")
+          call get_command_argument(i+1, structure)
+          i = i + 2
+          
+        case("-sel")
+          call get_command_argument(i+1, sel_atom)
+          i = i + 2
+          
+        case("-o")
+          call get_command_argument(i+1, output_prefix)
+          i = i + 2
+          
+        case("-partitions")
+          call get_command_argument(i+1, part_str)
+          ! Parse comma-separated integers
+          n_partitions = 1
+          do comma_pos = 1, len_trim(part_str)
+            if (part_str(comma_pos:comma_pos) == ',') n_partitions = n_partitions + 1
+          end do
+          
+          allocate(partitions(n_partitions))
+          start_pos = 1
+          do comma_pos = 1, n_partitions
+            if (comma_pos < n_partitions) then
+              read(part_str(start_pos:index(part_str(start_pos:), ',')+start_pos-2), *, iostat=ios) partitions(comma_pos)
+              start_pos = index(part_str(start_pos:), ',') + start_pos
+            else
+              read(part_str(start_pos:), *, iostat=ios) partitions(comma_pos)
+            end if
+          end do
+          i = i + 2
+          
+        case default
+          print *, "Unknown option: ", trim(arg)
+          call help()
+          stop
+      end select
+    end do
+  end subroutine get_arguments
+
+end module tools
+
+
+program MEMBRANE_SORTING
+  use tools
+  implicit none
+
+  integer :: i, frame, n_atoms, ierr, ios
+  integer :: n_upper, n_lower, n_partitions
+  integer, allocatable :: partitions(:)
+  real :: box(3)
+  real, allocatable :: distances(:)
+  real :: ref_center(3), coords(3)
+  character(len=200) :: traj, structure, sel_atom, output_prefix
+  character(len=256) :: line, filename
+  logical, allocatable :: uplw(:)
+  type(atom), allocatable :: atoms(:), sorted_atoms(:)
+  type(atom), allocatable :: upper_leaflet(:), lower_leaflet(:)
+  integer :: unit, i_atom, mindex
+  logical :: next_frame
+
+  ! Get command line arguments
+  call get_arguments(traj, structure, sel_atom, output_prefix, partitions, n_partitions)
+
+  print *, "Loading structure from: ", trim(structure)
+  call load_pdb_structure(structure, atoms, n_atoms, ierr)
+  if (ierr /= 0) stop 'Failed to load PDB structure.'
+
+  print *, "Processing trajectory: ", trim(traj)
+  print *, "Selection atom: ", trim(sel_atom)
+  print *, "Number of atoms: ", n_atoms
+
+  ! Allocate working arrays
+  allocate(distances(n_atoms))
+  allocate(sorted_atoms(n_atoms))
+  allocate(uplw(n_atoms))
+
+  ! Open trajectory
+  open(newunit=unit, file=traj, status='old', action='read', iostat=ios)
+  if (ios /= 0) stop 'Error opening trajectory file'
+
+  frame = 0
+  ierr = 0
+
+  ! Main loop
+  do while (ierr >= 0)
+    frame = frame + 1
+    i_atom = 0
+    next_frame = .false.
+    distances = 0.0
+    box = 0.0
+
+    ! Read frame
+    do while (.not. next_frame)
+      read(unit, '(A)', iostat=ierr) line
+      if (ierr /= 0) exit
+
+      if (line(1:6) == 'ATOM  ') then
+        i_atom = i_atom + 1
+        if (i_atom > n_atoms) exit
+        
+        read(line(31:38), *) atoms(i_atom)%x
+        read(line(39:46), *) atoms(i_atom)%y
+        read(line(47:54), *) atoms(i_atom)%z
+        
+      else if (line(1:6) == 'CRYST1') then
+        read(line(7:15), *) box(1)
+        read(line(16:24), *) box(2)
+        read(line(25:33), *) box(3)
+        
+      else if (line(1:6) == 'ENDMDL' .or. line(1:3) == 'END') then
+        next_frame = .true.
+      end if
+    end do
+
+    if (ierr < 0 .and. i_atom == 0) exit
+
+    ! Calculate geometric center of reference
+    call geometric_center(atoms, n_atoms, sel_atom, ref_center)
+
+    ! Calculate distances only for selection atoms (e.g., phosphorus)
+    do i = 1, n_atoms
+      if (trim(atoms(i)%atom) == trim(sel_atom)) then
+        coords(1) = atoms(i)%x
+        coords(2) = atoms(i)%y
+        coords(3) = atoms(i)%z
+        distances(i) = PBCdistance(coords, ref_center, box)
+      else
+        distances(i) = 0.0  ! Non-selection atoms
+      end if
+    end do
+
+    ! Sort lipids (by residue) based on selection atom distances
+    call sort_lipids_by_distance(atoms, n_atoms, distances, sel_atom, sorted_atoms)
+
+    ! Identify leaflets
+    call sort_heads(sorted_atoms, n_atoms, box, sel_atom, uplw)
+
+    ! Separate into leaflets
+    call sort_lipids_by_leaflet(sorted_atoms, n_atoms, uplw, upper_leaflet, lower_leaflet, n_upper, n_lower)
+
+    ! Write partitions (first N residues from each leaflet)
+    do i = 1, n_partitions
+      ! Upper leaflet
+      write(filename, '(A,"_Upper_L",I0,".pdb")') trim(output_prefix), partitions(i)
+      call write_partition_by_residues(filename, upper_leaflet, n_upper, partitions(i), frame)
+
+      ! Lower leaflet
+      write(filename, '(A,"_Lower_L",I0,".pdb")') trim(output_prefix), partitions(i)
+      call write_partition_by_residues(filename, lower_leaflet, n_lower, partitions(i), frame)
+    end do
+
+    call progressBar(real(frame) / 100.0)  ! Adjust based on known frame count
+  end do
+
+  print *, ""
+  print *, "Processing complete. Frames processed: ", frame - 1
+
+  ! Cleanup
+  close(unit)
+  deallocate(atoms, sorted_atoms, distances, uplw)
+  if (allocated(upper_leaflet)) deallocate(upper_leaflet)
+  if (allocated(lower_leaflet)) deallocate(lower_leaflet)
+  if (allocated(partitions)) deallocate(partitions)
+
+end program MEMBRANE_SORTING

@@ -1,14 +1,18 @@
 # Compiler
 FC = gfortran
+
 # Flags
+FFLAGS = -O2 -g
 DEFINES = -DCART
-INCLUDES = -I /usr/local/include/
-LIBS_PATH = -L /usr/local/lib
+INCLUDES = -I/usr/local/include/
+LIBS_PATH = -L/usr/local/lib
 LIBS = -lgmxfort
+
 # Output
-TARGET = rdf
+TARGET = sort_membrane
+
 # Source files
-MAIN_SRC = rdf.f90
+MAIN_SRC = sort_membrane.f90
 SRC = $(MAIN_SRC)
 
 # Object files
@@ -16,14 +20,18 @@ OBJS = $(SRC:.f90=.o)
 
 # Build rule
 $(TARGET): $(OBJS)
-	$(FC) $(DEFINES) $(LIBS_PATH) $(OBJS) $(INCLUDES) $(LIBS) -o $(TARGET)
+	$(FC) $(FFLAGS) $(DEFINES) $(LIBS_PATH) $(OBJS) $(LIBS) -o $(TARGET)
 
 # Rule to compile Fortran files to object files
 %.o: %.f90
-	$(FC) $(DEFINES) $(INCLUDES) -c $< -o $@
+	$(FC) $(FFLAGS) $(DEFINES) $(INCLUDES) -c $< -o $@
 
 # Clean rule
 clean:
 	rm -f $(TARGET) $(OBJS) *.mod
 
-.PHONY: clean
+# Install rule (optional)
+install: $(TARGET)
+	cp $(TARGET) /usr/local/bin/
+
+.PHONY: clean install
