@@ -1,7 +1,8 @@
 module tools
- 
+
+
   implicit none
-    
+
     type atom
         
         character(len=50) :: atom, resid, ident, code
@@ -10,9 +11,92 @@ module tools
     
      end type atom
 
-
 contains
-          
+  subroutine load_pdb_structure(filename, atoms, n_atoms, ierr)
+      implicit none
+      character(len=*), intent(in) :: filename
+      type(atom), allocatable, intent(out) :: atoms(:)
+      integer, intent(out) :: n_atoms, ierr
+
+      character(len=256) :: line
+      integer :: unit, ios, count, capacity
+      type(atom), allocatable :: tmp(:)
+
+      ierr = 0
+      n_atoms = 0
+      capacity = 0
+
+      open(newunit=unit, file=filename, status='old', action='read', iostat=ios)
+      if (ios /= 0) then
+        print *, "Error opening PDB file:", trim(filename)
+        ierr = 1
+        return
+      end if
+
+      allocate(tmp(0))
+      count = 0
+
+      do
+        read(unit,'(A)',iostat=ios) line
+        if (ios /= 0) exit
+
+        if (line(1:6) == 'ATOM  ' .or. line(1:6) == 'HETATM') then
+          count = count + 1
+          if (count > capacity) then
+            call grow_atom_array(tmp, 100)
+            capacity = size(tmp)
+          end if
+
+          read(line(7:11),*,iostat=ios) tmp(count)%n_atom
+          tmp(count)%atom  = adjustl(line(13:16))
+          tmp(count)%resid = adjustl(line(18:20))
+          read(line(23:26),*,iostat=ios) tmp(count)%n_resid
+          tmp(count)%ident = adjustl(line(17:17))
+          tmp(count)%code  = adjustl(line(27:27))
+          read(line(31:38),*,iostat=ios) tmp(count)%x
+          read(line(39:46),*,iostat=ios) tmp(count)%y
+          read(line(47:54),*,iostat=ios) tmp(count)%z
+        end if
+      end do
+    close(unit)
+
+    n_atoms = count
+    allocate(atoms(n_atoms))
+    atoms = tmp(1:n_atoms)
+    deallocate(tmp)
+  end subroutine load_pdb_structure
+
+
+    subroutine grow_atom_array(array, increment)
+      implicit none
+      type(atom), allocatable, intent(inout) :: array(:)
+      integer, intent(in) :: increment
+      type(atom), allocatable :: tmp(:)
+      integer :: oldsize, newsize
+
+      if (.not. allocated(array)) then
+        allocate(array(increment))
+        return
+      end if
+
+      oldsize = size(array)
+      newsize = oldsize + increment
+      allocate(tmp(newsize))
+      tmp(1:oldsize) = array
+      tmp(oldsize+1:newsize)%atom  = ''
+      tmp(oldsize+1:newsize)%resid = ''
+      tmp(oldsize+1:newsize)%ident = ''
+      tmp(oldsize+1:newsize)%code  = ''
+      tmp(oldsize+1:newsize)%x = 0.0
+      tmp(oldsize+1:newsize)%y = 0.0
+      tmp(oldsize+1:newsize)%z = 0.0
+      tmp(oldsize+1:newsize)%n_atom = 0
+      tmp(oldsize+1:newsize)%n_resid = 0
+      call move_alloc(tmp, array)
+    end subroutine grow_atom_array
+
+
+              
     function PBCdistance(a, b, box, xy) result(dist)
             real :: a(:), b(:), box(:)
             real :: dx, dy, dz, dist
@@ -38,11 +122,12 @@ contains
             end if
     end function PBCdistance    
     
-    subroutine sort_heads(coords, atom_ids, box, n_atoms, uplw)
+    subroutine sort_heads(atoms, box, n_atoms, sel_atom, uplw)
         
+        character(len=*), intent(in) :: sel_atom
         integer, intent(in) :: n_atoms
         integer, intent(in) :: atom_ids(:)
-        real, intent(in) :: coords(:, :), box(:)
+        real, intent(in) :: box(:)
         logical, allocatable, intent(out) uplw(:)
         integer :: i
         allocate(uplw(n_atoms))
@@ -50,8 +135,8 @@ contains
         uplw = .false.
       
         do i = 1 n_atoms
-            
-            if (coords(i, 3) >= real(box(2) / 2)) uplw(i) = .true.
+            if (atom(i).atom == sel_atom)
+            if (atoms(i).z >= real(box(2) / 2.0)) uplw(i) = .true.
 
         end do
 
@@ -74,26 +159,22 @@ contains
             
             if (atoms(i)%resid == atoms(j)%resid) then
                
-                if (j > size(upper_leaflet, 1)) then
-                  allocate(temp(size(upper_leaflet, 1) + 100))
-                  temp(:)%id = 0
-                  temp(1:size(upper_leaflet,1),:) = atoms(1:size(upper_leaflet,1),:)
-                  if (allocated(upper_leaflet)) deallocate(upper_leaflet)
-                  call move_alloc(temp, upper_leaflet)
-                  if (allocated(temp)) deallocate(temp)
-                end if 
-                
-                if (j > size(lower_leaflet, 1)) then
-                  allocate(temp(size(lower_leaflet, 1) + 100))
-                  temp(:)%id = 0
-                  temp(1:size(lower_leaflet,1),:) = atoms(1:size(lower_leaflet,1),:)
-                  if (allocated(lower_leaflet)) deallocate(lower_leaflet)
-                  call move_alloc(temp, lower_leaflet)
-                  if (allocated(temp)) deallocate(temp)
-                end if 
-                
-                               
-                                
+               upper_leaflet(j).x = atoms(j).x
+               upper_leaflet(j).y = atoms(j).y
+               upper_leaflet(j).x = atoms(j).z
+
+              end if
+          end do
+
+        else if (.not.uplw(i)) then
+            
+          do j = 1, natoms
+            
+            if (atoms(i)%resid == atoms(j)%resid) then
+
+               lower_leaflet(j).x = atoms(j).x
+               lower_leaflet(j).y = atoms(j).y
+               lower_leaflet(j).x = atoms(j).z
 
               end if
           end do
@@ -241,23 +322,23 @@ contains
 
     end subroutine get_arguments
   
-program density
+program SORTING
 
     use gmxfort_trajectory
     use gmxfort_utils
     use tools
 
     implicit none
-
+    
     !-----------------------------------------!
     ! Variable declarations
     !-----------------------------------------!
+    
     ! Loop counters
     integer :: i, j, k, frame
 
     ! counts
-    
-    integer :: counts, npoints
+    integer :: counts, n_atoms
     integer :: ncells
     
     integer :: sel_count, i_atom, pairs_count
@@ -270,6 +351,7 @@ program density
 
     ! Real variables
     real :: dist
+    real :: coords(3)
     real :: box(3)
     real :: full_box(3,3)
 
@@ -285,25 +367,30 @@ program density
     !===========================================!
     type(atom), allocatable :: atoms(:)   ! main array storing all atoms in current frame
     type(atom), allocatable :: temp(:)    ! temporary array used for reallocation (grow-by-100)
-
+    !=======================!
+    type(Trajectory) :: trj
+    !=======================!
     !-----------------------------------------!
-    ! Read reference group
+    ! Read reference structure File           !
     !-----------------------------------------!
-    open(unit=2, file=srl, status="old", action="read")
-    i = 1
-    ios = 0
-    do while (ios == 0)
-        if (i > size(ref_group)) then
-            allocate(temp_ndx(size(sel_group) + 100))
-            temp_ndx(1:size(sel_group)) = sel_group
-            if (allocated(sel_group)) deallocate(sel_group)
-            call move_alloc(temp_ndx, sel_group)
-        end if
+    traj_type = traj(len(trim(traj))-2:len(trim(traj))) 
 
-        read(2, *, iostat=ios) sel_group(i)
-        if (ios == 0) i = i + 1
-    end do
-    close(2)
+    if (traj_type == "pdb") then
+        open(1, file=traj, status="old", action="read")
+        inquire(1, size=file_size)
+    end if    
+    
+    if (traj_type == "xtc") then
+        
+        call trj%open(traj)
+
+        
+
+        call load_pdb_structure(structure_file, atoms, n_atoms, ierr)
+        if (ierr /= 0) stop 'Failed to load PDB structure.'
+
+    end if
+
 
     sel_count = i - 1
     i_atom = 0
@@ -418,13 +505,16 @@ program density
             frame = frame + trj%read_next(1)
             i_atom = trj%natoms()
 
-            if (.not. allocated(atoms) .or. size(atoms,1) < i_atom) then
-                if (allocated(atoms)) deallocate(atoms)
-                allocate(atoms(i_atom,3))
+            if (.not. allocated(atoms) .or. size(atoms) < i_atom) then
+                write(*, *) "Error the Structure Was not Correctly loaded"
+                STOP
             end if
 
             do k = 1, i_atom
-                atoms(k,:) = trj%x(1,k) * 10.0
+                coords(:) = trj%x(1,k) * 10.0
+                atoms(i).x = coords(1)
+                atoms(i).y = coords(2)
+                atoms(i).z = coords(3)
             end do
 
             full_box = trj%box(1)
@@ -468,5 +558,4 @@ program density
 
     if (allocated(sel_group)) deallocate(sel_group)
     close(1)
-
-end program density
+end program SORTING
