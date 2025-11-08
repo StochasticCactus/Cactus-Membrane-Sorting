@@ -220,15 +220,7 @@ If you use this tool in a publication, please cite:
 
 ## 📚 License
 
-This project is licensed under the GNU General Public License v3.0 (GPL-3.0).
-You are free to:
-Use this software for any purpose, including commercial and academic use.
-Modify and redistribute it under the same license.
-Share your modifications, provided that the resulting work is also distributed under the GPL-3.0 terms.
-Under this license:
-Any derivative work must remain open-source and retain this license.
-You must include the original copyright notice and license text.
-The software is provided “as-is” without warranty of any kind.
+This project is licensed under the GNU General Public License v2.0 (GPL-2.0).
 
 ---
 
