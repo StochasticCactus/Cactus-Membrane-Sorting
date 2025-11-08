@@ -1,6 +1,6 @@
-#  Membrane Sorting Tool
+#  Cactus Membrane Sorting
 
-**Membrane Sorting Tool** is a Fortran program designed for analyzing membrane–protein systems in molecular dynamics (MD) simulations.
+**Cactus Membrane Sorting** is a Fortran program designed for analyzing membrane–protein systems in molecular dynamics (MD) simulations.
 It partitions lipids in a bilayer based on their distance to a reference (e.g., protein) and outputs PDB files containing subsets of lipids sorted by proximity to the protein in each leaflet.
 
 ---
@@ -13,7 +13,7 @@ It partitions lipids in a bilayer based on their distance to a reference (e.g., 
 * Calculates per-lipid distances to a reference atom group (e.g., protein Cα atoms).
 * Sorts lipids by distance and outputs partitions of arbitrary sizes.
 * Compatible with **GROMACS**-generated PDB/trajectory data.
-* Simple Fortran 90 implementation with minimal dependencies.
+* Simple Fortran implementation with minimal dependencies.
 
 ---
 
@@ -113,7 +113,7 @@ This produces the executable **`sort_membrane`**.
 
 ---
 
-## 🚀 Usage
+## Usage
 
 ### Command-Line Syntax
 
@@ -201,11 +201,11 @@ Each output `.pdb` contains:
 
 ---
 
-## ‍🔬 Citation and Acknowledgment
+## ‍ 🔬 Citation and Acknowledgment
 
 If you use this tool in a publication, please cite:
 
-> *Membrane Sorting Tool (Fortran) — developed by [Your Name / Lab / Institution]*
+> *Membrane Sorting Tool (Fortran) — developed by Stochastic Cactus*
 > Based on GROMACS Fortran interfaces (`libgmxfort` and `libxdrfile`).
 
 ---
@@ -222,5 +222,14 @@ If you use this tool in a publication, please cite:
 
 This software is distributed under the **MIT License**.
 You are free to use, modify, and distribute it with attribution.
+
+---
+
+## Citation
+
+If you use this tool in a publication, please cite:
+Cactus Membrane Sorting (Fortran) — developed by Stochastic Cactus
+Based on GROMACS Fortran interfaces (libgmxfort and libxdrfile).
+If this program has been useful to your research, please cite this repository to support its continued development and visibility.
 
 ---
