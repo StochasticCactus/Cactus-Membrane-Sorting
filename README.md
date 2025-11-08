@@ -221,7 +221,10 @@ If you use this tool in a publication, please cite:
 ## 📚 License
 
 This project is licensed under the GNU General Public License v2.0 (GPL-2.0).
-
+This program is distributed in the hope that it will be useful, but 
+WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU General Public License for more details.
 ---
 
 ## Citation
