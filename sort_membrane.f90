@@ -532,8 +532,11 @@ contains
       print *, "                      how many lipids to include in each partition."
       print *, "                      Example: '-partitions 10,32,64'"
       print *, ""
+      print *, "   -sep               Output Upper and Lower leaflet lipids in"
+      print *, "                      different files"
+      print *, ""
       print *, "   -o <prefix>        Output file prefix for generated PDBs."
-      print *, "                      Example: '-o sorted_output'"
+      print *, "                      Example: '-o sorted_output'" 
       print *, ""
       print *, "--------------------------------------------------------------"
       print *, " Optional Arguments:"
@@ -541,6 +544,13 @@ contains
       print *, ""
       print *, "--------------------------------------------------------------"
       print *, " Output:"
+      print *, ""
+      print *, "   For each frame and each partition size N, the program writes:"
+      print *, "     <prefix>_Combined_LN.pdb"
+      print *, "   Each file contains the first N lipid residues sorted by"
+      print *, "   proximity to the reference group"
+      print *, ""
+      print *, "   if -sep:"
       print *, "   For each frame and each partition size N, the program writes:"
       print *, "     <prefix>_Upper_LN.pdb"
       print *, "     <prefix>_Lower_LN.pdb"
@@ -576,13 +586,16 @@ contains
       print *, ""
   end subroutine help
 
-  subroutine get_arguments(traj, structure, sel_atom, ref_atom, output_prefix, partitions, n_partitions)
+  subroutine get_arguments(traj, structure, sel_atom, ref_atom, output_prefix, partitions, n_partitions, sep)
     character(len=200), intent(out) :: traj, structure, sel_atom, ref_atom, output_prefix
     integer, allocatable, intent(out) :: partitions(:)
     integer, intent(out) :: n_partitions
+    logical, intent(out) :: sep
     character(len=200) :: arg, part_str
     integer :: i, nargs, ios, comma_pos, start_pos
     
+    sep = .false.
+
     nargs = command_argument_count()
     
     if (nargs == 0) then
@@ -618,7 +631,11 @@ contains
         case("-o")
           call get_command_argument(i+1, output_prefix)
           i = i + 2
-          
+        
+        case("-sep")
+          i = i + 1
+          sep = .true.
+
         case("-partitions")
           call get_command_argument(i+1, part_str)
           ! Parse comma-separated integers
@@ -671,11 +688,11 @@ program MEMBRANE_SORTING
   integer, allocatable :: protein_resids(:)
   integer :: unit, i_atom, mindex, j, n_protein_resids, filtered_upper, filtered_lower
   integer :: file_size, traj_frames
-  logical :: next_frame, is_new, is_protein
+  logical :: next_frame, is_new, is_protein, separated
   type(Trajectory) :: trj
 
   ! Get command line arguments
-  call get_arguments(traj, structure, sel_atom, ref_atom, output_prefix, partitions, n_partitions)
+  call get_arguments(traj, structure, sel_atom, ref_atom, output_prefix, partitions, n_partitions, separated)
 
   print *, "Loading structure from: ", trim(structure)
   call load_pdb_structure(structure, atoms, n_atoms, ierr)
@@ -877,17 +894,21 @@ program MEMBRANE_SORTING
     ! Write partitions (first N residues from each leaflet)
     do i = 1, n_partitions
       ! Upper leaflet
-      write(filename, '(A,"_Upper_L",I0,".pdb")') trim(output_prefix), partitions(i)
-      call write_partition_by_residues(filename, sorted_upper, n_upper, partitions(i), frame)
+      
+      if (separated) then
 
-      ! Lower leaflet
-      write(filename, '(A,"_Lower_L",I0,".pdb")') trim(output_prefix), partitions(i)
-      call write_partition_by_residues(filename, sorted_lower, n_lower, partitions(i), frame)
-    
+        write(filename, '(A,"_Upper_L",I0,".pdb")') trim(output_prefix), partitions(i)
+        call write_partition_by_residues(filename, sorted_upper, n_upper, partitions(i), frame)
+
+        ! Lower leaflet
+        write(filename, '(A,"_Lower_L",I0,".pdb")') trim(output_prefix), partitions(i)
+        call write_partition_by_residues(filename, sorted_lower, n_lower, partitions(i), frame)
+      end if      
       ! Combined leaflets
-      write(filename, '(A,"_Combined_L",I0,".pdb")') trim(output_prefix), partitions(i)
-      call write_combined_partition(filename, sorted_upper, n_upper, sorted_lower, n_lower, partitions(i), frame)
-    
+      if (.not. separated) then 
+        write(filename, '(A,"_Combined_L",I0,".pdb")') trim(output_prefix), partitions(i)
+        call write_combined_partition(filename, sorted_upper, n_upper, sorted_lower, n_lower, partitions(i), frame)
+      end if
     end do
 
     ! Cleanup frame-specific allocations
