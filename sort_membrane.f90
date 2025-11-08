@@ -490,7 +490,7 @@ contains
   subroutine help()
       print *, ""
       print *, "=============================================================="
-      print *, "                    MEMBRANE SORTING TOOL"
+      print *, "                  CACTUS MEMBRANE SORTING"
       print *, "=============================================================="
       print *, ""
       print *, " Description:"
