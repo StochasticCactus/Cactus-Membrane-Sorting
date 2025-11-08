@@ -370,7 +370,7 @@ contains
       ! Write atom if we're still within the residue limit
       if (resid_count <= n_residues) then
         write(file_unit, '(A6,I5,1X,A4,1X,A3,1X,A1,I4,A1,3X,3F8.3)') &
-          'ATOM  ', atoms(i)%n_atom, trim(atoms(i)%atom), trim(atoms(i)%resid), &
+          'ATOM  ', i , trim(atoms(i)%atom), trim(atoms(i)%resid), &
           trim(atoms(i)%ident), atoms(i)%n_resid, trim(atoms(i)%code), &
           atoms(i)%x, atoms(i)%y, atoms(i)%z
       end if
