@@ -198,13 +198,30 @@ contains
     real, intent(in) :: box(3)
     character(len=*), intent(in) :: sel_atom
     logical, intent(out) :: uplw(n_atoms)
-    integer :: i
+    integer :: i, count
+    real :: membrane_center
 
     uplw = .false.
     
+    ! Calculate the actual membrane center from selection atoms
+    membrane_center = 0.0
+    count = 0
     do i = 1, n_atoms
       if (trim(atoms(i)%atom) == trim(sel_atom)) then
-        if (atoms(i)%z >= (box(3) / 2.0)) then
+        membrane_center = membrane_center + atoms(i)%z
+        count = count + 1
+      end if
+    end do
+    
+    if (count > 0) then
+      membrane_center = membrane_center / real(count)
+    else
+      membrane_center = box(3) / 2.0
+    end if
+    
+    do i = 1, n_atoms
+      if (trim(atoms(i)%atom) == trim(sel_atom)) then
+        if (atoms(i)%z >= membrane_center) then
           uplw(i) = .true.
         end if
       end if
@@ -507,15 +524,17 @@ program MEMBRANE_SORTING
   integer :: n_upper, n_lower, n_partitions
   integer, allocatable :: partitions(:)
   real :: box(3)
-  real, allocatable :: distances(:)
+  real, allocatable :: upper_distances(:), lower_distances(:)
   real :: ref_center(3), coords(3)
   character(len=200) :: traj, structure, sel_atom, ref_atom, output_prefix
   character(len=256) :: line, filename
   logical, allocatable :: uplw(:)
-  type(atom), allocatable :: atoms(:), sorted_atoms(:)
+  type(atom), allocatable :: atoms(:), sorted_upper(:), sorted_lower(:)
   type(atom), allocatable :: upper_leaflet(:), lower_leaflet(:)
-  integer :: unit, i_atom, mindex
-  logical :: next_frame
+  type(atom), allocatable :: temp_upper(:), temp_lower(:)
+  integer, allocatable :: protein_resids(:)
+  integer :: unit, i_atom, mindex, j, n_protein_resids, filtered_upper, filtered_lower
+  logical :: next_frame, is_new, is_protein
 
   ! Get command line arguments
   call get_arguments(traj, structure, sel_atom, ref_atom, output_prefix, partitions, n_partitions)
@@ -530,8 +549,6 @@ program MEMBRANE_SORTING
   print *, "Number of atoms: ", n_atoms
 
   ! Allocate working arrays
-  allocate(distances(n_atoms))
-  allocate(sorted_atoms(n_atoms))
   allocate(uplw(n_atoms))
 
   ! Open trajectory
@@ -546,7 +563,6 @@ program MEMBRANE_SORTING
     frame = frame + 1
     i_atom = 0
     next_frame = .false.
-    distances = 0.0
     box = 0.0
 
     ! Read frame
@@ -577,37 +593,157 @@ program MEMBRANE_SORTING
     ! Calculate geometric center of reference atoms (e.g., CA for peptide backbone)
     call geometric_center(atoms, n_atoms, ref_atom, ref_center)
 
-    ! Calculate distances only for selection atoms (e.g., phosphorus)
+    ! Identify leaflets BEFORE sorting by distance
+    call sort_heads(atoms, n_atoms, box, sel_atom, uplw)
+
+    ! Separate into leaflets first (this will include protein if it has sel_atom)
+    call sort_lipids_by_leaflet(atoms, n_atoms, uplw, upper_leaflet, lower_leaflet, n_upper, n_lower)
+
+    ! Filter out protein/peptide residues (residues that contain ref_atom)
+    ! Build list of protein residue IDs
+    allocate(protein_resids(n_atoms))
+    n_protein_resids = 0
     do i = 1, n_atoms
-      if (trim(atoms(i)%atom) == trim(sel_atom)) then
-        coords(1) = atoms(i)%x
-        coords(2) = atoms(i)%y
-        coords(3) = atoms(i)%z
-        distances(i) = PBCdistance(coords, ref_center, box)
-      else
-        distances(i) = 0.0  ! Non-selection atoms
+      if (trim(atoms(i)%atom) == trim(ref_atom)) then
+        is_new = .true.
+        do j = 1, n_protein_resids
+          if (protein_resids(j) == atoms(i)%n_resid) then
+            is_new = .false.
+            exit
+          end if
+        end do
+        if (is_new) then
+          n_protein_resids = n_protein_resids + 1
+          protein_resids(n_protein_resids) = atoms(i)%n_resid
+        end if
       end if
     end do
 
-    ! Sort lipids (by residue) based on selection atom distances
-    call sort_lipids_by_distance(atoms, n_atoms, distances, sel_atom, sorted_atoms)
+    ! Filter upper leaflet
+    allocate(temp_upper(n_upper))
+    filtered_upper = 0
+    do i = 1, n_upper
+      is_protein = .false.
+      do j = 1, n_protein_resids
+        if (upper_leaflet(i)%n_resid == protein_resids(j)) then
+          is_protein = .true.
+          exit
+        end if
+      end do
+      if (.not. is_protein) then
+        filtered_upper = filtered_upper + 1
+        temp_upper(filtered_upper) = upper_leaflet(i)
+      end if
+    end do
+    deallocate(upper_leaflet)
+    allocate(upper_leaflet(filtered_upper))
+    upper_leaflet = temp_upper(1:filtered_upper)
+    n_upper = filtered_upper
+    deallocate(temp_upper)
 
-    ! Identify leaflets
-    call sort_heads(sorted_atoms, n_atoms, box, sel_atom, uplw)
+    ! Filter lower leaflet
+    allocate(temp_lower(n_lower))
+    filtered_lower = 0
+    do i = 1, n_lower
+      is_protein = .false.
+      do j = 1, n_protein_resids
+        if (lower_leaflet(i)%n_resid == protein_resids(j)) then
+          is_protein = .true.
+          exit
+        end if
+      end do
+      if (.not. is_protein) then
+        filtered_lower = filtered_lower + 1
+        temp_lower(filtered_lower) = lower_leaflet(i)
+      end if
+    end do
+    deallocate(lower_leaflet)
+    allocate(lower_leaflet(filtered_lower))
+    lower_leaflet = temp_lower(1:filtered_lower)
+    n_lower = filtered_lower
+    deallocate(temp_lower)
+    deallocate(protein_resids)
 
-    ! Separate into leaflets
-    call sort_lipids_by_leaflet(sorted_atoms, n_atoms, uplw, upper_leaflet, lower_leaflet, n_upper, n_lower)
+    ! Debug: check leaflet separation
+    if (frame == 1) then
+      print *, "Box Z:", box(3)
+      print *, "Ref center Z:", ref_center(3)
+      print *, "n_upper:", n_upper, "n_lower:", n_lower
+      print *, "First 10 upper leaflet atoms:"
+      do i = 1, min(10, n_upper)
+        print *, "  ", i, trim(upper_leaflet(i)%atom), "Resid", upper_leaflet(i)%n_resid, "Z=", upper_leaflet(i)%z
+      end do
+      print *, "First 10 lower leaflet atoms:"
+      do i = 1, min(10, n_lower)
+        print *, "  ", i, trim(lower_leaflet(i)%atom), "Resid", lower_leaflet(i)%n_resid, "Z=", lower_leaflet(i)%z
+      end do
+    end if
+
+    ! Calculate distances for upper leaflet
+    allocate(upper_distances(n_upper))
+    do i = 1, n_upper
+      if (trim(upper_leaflet(i)%atom) == trim(sel_atom)) then
+        coords(1) = upper_leaflet(i)%x
+        coords(2) = upper_leaflet(i)%y
+        coords(3) = upper_leaflet(i)%z
+        upper_distances(i) = PBCdistance(coords, ref_center, box)
+      else
+        upper_distances(i) = 0.0
+      end if
+    end do
+
+    ! Calculate distances for lower leaflet
+    allocate(lower_distances(n_lower))
+    do i = 1, n_lower
+      if (trim(lower_leaflet(i)%atom) == trim(sel_atom)) then
+        coords(1) = lower_leaflet(i)%x
+        coords(2) = lower_leaflet(i)%y
+        coords(3) = lower_leaflet(i)%z
+        lower_distances(i) = PBCdistance(coords, ref_center, box)
+      else
+        lower_distances(i) = 0.0
+      end if
+    end do
+
+    ! Sort each leaflet independently by distance
+    allocate(sorted_upper(n_upper))
+    allocate(sorted_lower(n_lower))
+    call sort_lipids_by_distance(upper_leaflet, n_upper, upper_distances, sel_atom, sorted_upper)
+    call sort_lipids_by_distance(lower_leaflet, n_lower, lower_distances, sel_atom, sorted_lower)
+    
+    ! Debug: check sorted results
+    if (frame == 1) then
+      print *, "After sorting - First 5 unique resids in sorted_upper:"
+      do i = 1, min(50, n_upper)
+        if (trim(sorted_upper(i)%atom) == trim(sel_atom)) then
+          print *, "  Resid", sorted_upper(i)%n_resid, "Z=", sorted_upper(i)%z, "dist=", upper_distances(i)
+          if (i >= 5) exit
+        end if
+      end do
+      print *, "After sorting - First 5 unique resids in sorted_lower:"
+      do i = 1, min(50, n_lower)
+        if (trim(sorted_lower(i)%atom) == trim(sel_atom)) then
+          print *, "  Resid", sorted_lower(i)%n_resid, "Z=", sorted_lower(i)%z, "dist=", lower_distances(i)
+          if (i >= 5) exit
+        end if
+      end do
+    end if
 
     ! Write partitions (first N residues from each leaflet)
     do i = 1, n_partitions
       ! Upper leaflet
       write(filename, '(A,"_Upper_L",I0,".pdb")') trim(output_prefix), partitions(i)
-      call write_partition_by_residues(filename, upper_leaflet, n_upper, partitions(i), frame)
+      call write_partition_by_residues(filename, sorted_upper, n_upper, partitions(i), frame)
 
       ! Lower leaflet
       write(filename, '(A,"_Lower_L",I0,".pdb")') trim(output_prefix), partitions(i)
-      call write_partition_by_residues(filename, lower_leaflet, n_lower, partitions(i), frame)
+      call write_partition_by_residues(filename, sorted_lower, n_lower, partitions(i), frame)
     end do
+
+    ! Cleanup frame-specific allocations
+    deallocate(upper_leaflet, lower_leaflet)
+    deallocate(upper_distances, lower_distances)
+    deallocate(sorted_upper, sorted_lower)
 
     call progressBar(real(frame) / 100.0)  ! Adjust based on known frame count
   end do
@@ -617,9 +753,7 @@ program MEMBRANE_SORTING
 
   ! Cleanup
   close(unit)
-  deallocate(atoms, sorted_atoms, distances, uplw)
-  if (allocated(upper_leaflet)) deallocate(upper_leaflet)
-  if (allocated(lower_leaflet)) deallocate(lower_leaflet)
+  deallocate(atoms, uplw)
   if (allocated(partitions)) deallocate(partitions)
 
 end program MEMBRANE_SORTING
