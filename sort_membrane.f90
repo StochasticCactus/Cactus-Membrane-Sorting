@@ -453,6 +453,9 @@ contains
       print *, "   ./sort_membrane -f traj.pdb -s structure.pdb -sel P -ref CA"
       print *, "                   -partitions 10,32,64 -o lipid_sort"
       print *, ""
+      print *, "   ./sort_membrane -f traj.xtc -s structure.pdb -sel P -ref CA"
+      print *, "                   -partitions 10,32,64 -o lipid_sort"
+      print *, ""
       print *, "--------------------------------------------------------------"
       print *, " Required Arguments:"
       print *, "   -f <file>          Trajectory file (.pdb or .xtc)"
@@ -496,8 +499,8 @@ contains
       print *, "   * Periodic boundary conditions are applied to compute"
       print *, "     distances correctly across box edges."
       print *, ""
-      print *, "   * The program can handle either PDB or XTC trajectories if"
-      print *, "     compiled with libgmxfort and libxdrfile support."
+      print *, "   * The program can handle either PDB or XTC trajectories."
+      print *, "     XTC support requires libgmxfort and libxdrfile."
       print *, ""
       print *, "   * Progress is displayed as a percentage for multi-frame runs."
       print *, ""
@@ -591,15 +594,17 @@ end module tools
 
 program MEMBRANE_SORTING
   use tools
+  use gmxfort_trajectory
+  use gmxfort_utils
   implicit none
 
-  integer :: i, frame, n_atoms, ierr, ios
+  integer :: i, frame, n_atoms, ierr, ios, k
   integer :: n_upper, n_lower, n_partitions
   integer, allocatable :: partitions(:)
-  real :: box(3)
+  real :: box(3), full_box(3,3)
   real, allocatable :: upper_distances(:), lower_distances(:)
   real :: ref_center(3), coords(3)
-  character(len=200) :: traj, structure, sel_atom, ref_atom, output_prefix
+  character(len=200) :: traj, structure, sel_atom, ref_atom, output_prefix, traj_type
   character(len=256) :: line, filename
   logical, allocatable :: uplw(:)
   type(atom), allocatable :: atoms(:), sorted_upper(:), sorted_lower(:)
@@ -607,7 +612,9 @@ program MEMBRANE_SORTING
   type(atom), allocatable :: temp_upper(:), temp_lower(:)
   integer, allocatable :: protein_resids(:)
   integer :: unit, i_atom, mindex, j, n_protein_resids, filtered_upper, filtered_lower
+  integer :: file_size, traj_frames
   logical :: next_frame, is_new, is_protein
+  type(Trajectory) :: trj
 
   ! Get command line arguments
   call get_arguments(traj, structure, sel_atom, ref_atom, output_prefix, partitions, n_partitions)
@@ -624,9 +631,22 @@ program MEMBRANE_SORTING
   ! Allocate working arrays
   allocate(uplw(n_atoms))
 
-  ! Open trajectory
-  open(newunit=unit, file=traj, status='old', action='read', iostat=ios)
-  if (ios /= 0) stop 'Error opening trajectory file'
+  ! Determine trajectory type and open
+  if (index(traj, '.xtc') > 0) then
+    traj_type = 'xtc'
+    call trj%open(traj)
+    traj_frames = trj%NFRAMES
+    file_size = traj_frames
+    print *, "XTC trajectory detected. Total frames: ", traj_frames
+  else if (index(traj, '.pdb') > 0) then
+    traj_type = 'pdb'
+    open(newunit=unit, file=traj, status='old', action='read', iostat=ios)
+    if (ios /= 0) stop 'Error opening trajectory file'
+    inquire(unit, size=file_size)
+    print *, "PDB trajectory detected."
+  else
+    stop 'Unknown trajectory format. Use .pdb or .xtc'
+  end if
 
   frame = 0
   ierr = 0
@@ -638,30 +658,57 @@ program MEMBRANE_SORTING
     next_frame = .false.
     box = 0.0
 
-    ! Read frame
-    do while (.not. next_frame)
-      read(unit, '(A)', iostat=ierr) line
-      if (ierr /= 0) exit
+    ! Read frame based on trajectory type
+    if (traj_type == 'pdb') then
+      do while (.not. next_frame)
+        read(unit, '(A)', iostat=ierr) line
+        if (ierr /= 0) exit
 
-      if (line(1:6) == 'ATOM  ') then
-        i_atom = i_atom + 1
-        if (i_atom > n_atoms) exit
-        
-        read(line(31:38), *) atoms(i_atom)%x
-        read(line(39:46), *) atoms(i_atom)%y
-        read(line(47:54), *) atoms(i_atom)%z
-        
-      else if (line(1:6) == 'CRYST1') then
-        read(line(7:15), *) box(1)
-        read(line(16:24), *) box(2)
-        read(line(25:33), *) box(3)
-        
-      else if (line(1:6) == 'ENDMDL' .or. line(1:3) == 'END') then
-        next_frame = .true.
+        if (line(1:6) == 'ATOM  ') then
+          i_atom = i_atom + 1
+          if (i_atom > n_atoms) exit
+          
+          read(line(31:38), *) atoms(i_atom)%x
+          read(line(39:46), *) atoms(i_atom)%y
+          read(line(47:54), *) atoms(i_atom)%z
+          
+        else if (line(1:6) == 'CRYST1') then
+          read(line(7:15), *) box(1)
+          read(line(16:24), *) box(2)
+          read(line(25:33), *) box(3)
+          
+        else if (line(1:6) == 'ENDMDL' .or. line(1:3) == 'END') then
+          next_frame = .true.
+        end if
+      end do
+
+      if (ierr < 0 .and. i_atom == 0) exit
+      
+    else if (traj_type == 'xtc') then
+      ierr = trj%read_next(1)
+      if (ierr < 0) exit
+      
+      i_atom = trj%natoms()
+      if (i_atom /= n_atoms) then
+        print *, "Warning: XTC atom count mismatch. Expected:", n_atoms, "Got:", i_atom
       end if
-    end do
+      
+      ! Read coordinates from XTC and convert nm to Angstroms
+      do k = 1, min(i_atom, n_atoms)
+        
+        coords(:) = trj%x(1, k) * 10.0
 
-    if (ierr < 0 .and. i_atom == 0) exit
+        atoms(k)%x = coords(1)
+        atoms(k)%y = coords(2)
+        atoms(k)%z = coords(3)
+      end do
+      
+      ! Get box dimensions and convert to Angstroms
+      full_box = trj%box(1)
+      box(1) = sqrt(full_box(1,1)**2 + full_box(1,2)**2 + full_box(1,3)**2) * 10.0
+      box(2) = sqrt(full_box(2,1)**2 + full_box(2,2)**2 + full_box(2,3)**2) * 10.0
+      box(3) = sqrt(full_box(3,1)**2 + full_box(3,2)**2 + full_box(3,3)**2) * 10.0
+    end if
 
     ! Calculate geometric center of reference atoms (e.g., CA for peptide backbone)
     call geometric_center(atoms, n_atoms, ref_atom, ref_center)
@@ -737,21 +784,6 @@ program MEMBRANE_SORTING
     deallocate(temp_lower)
     deallocate(protein_resids)
 
-    ! Debug: check leaflet separation
-    if (frame == 1) then
-      print *, "Box Z:", box(3)
-      print *, "Ref center Z:", ref_center(3)
-      print *, "n_upper:", n_upper, "n_lower:", n_lower
-      print *, "First 10 upper leaflet atoms:"
-      do i = 1, min(10, n_upper)
-        print *, "  ", i, trim(upper_leaflet(i)%atom), "Resid", upper_leaflet(i)%n_resid, "Z=", upper_leaflet(i)%z
-      end do
-      print *, "First 10 lower leaflet atoms:"
-      do i = 1, min(10, n_lower)
-        print *, "  ", i, trim(lower_leaflet(i)%atom), "Resid", lower_leaflet(i)%n_resid, "Z=", lower_leaflet(i)%z
-      end do
-    end if
-
     ! Calculate distances for upper leaflet
     allocate(upper_distances(n_upper))
     do i = 1, n_upper
@@ -784,24 +816,6 @@ program MEMBRANE_SORTING
     call sort_lipids_by_distance(upper_leaflet, n_upper, upper_distances, sel_atom, sorted_upper)
     call sort_lipids_by_distance(lower_leaflet, n_lower, lower_distances, sel_atom, sorted_lower)
     
-    ! Debug: check sorted results
-    if (frame == 1) then
-      print *, "After sorting - First 5 unique resids in sorted_upper:"
-      do i = 1, min(50, n_upper)
-        if (trim(sorted_upper(i)%atom) == trim(sel_atom)) then
-          print *, "  Resid", sorted_upper(i)%n_resid, "Z=", sorted_upper(i)%z, "dist=", upper_distances(i)
-          if (i >= 5) exit
-        end if
-      end do
-      print *, "After sorting - First 5 unique resids in sorted_lower:"
-      do i = 1, min(50, n_lower)
-        if (trim(sorted_lower(i)%atom) == trim(sel_atom)) then
-          print *, "  Resid", sorted_lower(i)%n_resid, "Z=", sorted_lower(i)%z, "dist=", lower_distances(i)
-          if (i >= 5) exit
-        end if
-      end do
-    end if
-
     ! Write partitions (first N residues from each leaflet)
     do i = 1, n_partitions
       ! Upper leaflet
@@ -818,14 +832,25 @@ program MEMBRANE_SORTING
     deallocate(upper_distances, lower_distances)
     deallocate(sorted_upper, sorted_lower)
 
-    call progressBar(real(frame) / 100.0)  ! Adjust based on known frame count
+    ! Progress bar
+    if (traj_type == 'xtc') then
+      call progressBar(real(frame) / real(traj_frames))
+      if (frame >= traj_frames) ierr = -1
+    else
+      call progressBar(real(frame) / 100.0)  ! Adjust for PDB if frame count unknown
+    end if
   end do
 
   print *, ""
   print *, "Processing complete. Frames processed: ", frame - 1
 
   ! Cleanup
-  close(unit)
+  if (traj_type == 'pdb') then
+    close(unit)
+  else if (traj_type == 'xtc') then
+    call trj%close()
+  end if
+  
   deallocate(atoms, uplw)
   if (allocated(partitions)) deallocate(partitions)
 
