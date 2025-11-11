@@ -50,7 +50,7 @@ contains
     allocate(resid_distances(n_atoms))
     
     do i = 1, n_atoms
-      if (trim(atoms(i)%atom) /= trim(sel_atom)) cycle
+      if (trim(adjustl(atoms(i)%atom)) /= trim(adjustl(sel_atom))) cycle
       if (distances(i) == 0.0) cycle
       
       found = .false.
@@ -131,7 +131,7 @@ contains
 
         read(line(7:11),*,iostat=ios) tmp(count)%n_atom
         tmp(count)%atom  = adjustl(line(13:16))
-        tmp(count)%resid = adjustl(line(18:20))
+        tmp(count)%resid = adjustl(line(18:22))
         read(line(23:26),*,iostat=ios) tmp(count)%n_resid
         tmp(count)%ident = adjustl(line(17:17))
         tmp(count)%code  = adjustl(line(27:27))
@@ -207,7 +207,7 @@ contains
     membrane_center = 0.0
     count = 0
     do i = 1, n_atoms
-      if (trim(atoms(i)%atom) == trim(sel_atom)) then
+      if (trim(adjustl(atoms(i)%atom)) == trim(adjustl(sel_atom))) then
         membrane_center = membrane_center + atoms(i)%z
         count = count + 1
       end if
@@ -220,7 +220,7 @@ contains
     end if
     
     do i = 1, n_atoms
-      if (trim(atoms(i)%atom) == trim(sel_atom)) then
+      if (trim(adjustl(atoms(i)%atom)) == trim(adjustl(sel_atom))) then
         if (atoms(i)%z >= membrane_center) then
           uplw(i) = .true.
         end if
@@ -369,9 +369,9 @@ contains
       
       ! Write atom if we're still within the residue limit
       if (resid_count <= n_residues) then
-        write(file_unit, '(A6,I5,1X,A4,1X,A3,1X,A1,I4,A1,3X,3F8.3)') &
-          'ATOM  ', i , trim(atoms(i)%atom), trim(atoms(i)%resid), &
-          trim(atoms(i)%ident), atoms(i)%n_resid, trim(atoms(i)%code), &
+        write(file_unit, '(A6,I5,1X,A4,1X,A4,1X,A1,I4,A1,3X,3F8.3)') &
+          'ATOM  ', i , trim(adjustl(atoms(i)%atom)), trim(adjustl(atoms(i)%resid)), &
+          trim(adjustl(atoms(i)%ident)), atoms(i)%n_resid, trim(adjustl(atoms(i)%code)), &
           atoms(i)%x, atoms(i)%y, atoms(i)%z
       end if
     end do
@@ -423,9 +423,9 @@ contains
       
       if (resid_count <= n_residues) then
         atom_counter = atom_counter + 1
-        write(file_unit, '(A6,I5,1X,A4,1X,A3,1X,A1,I4,A1,3X,3F8.3)') &
-          'ATOM  ', atom_counter, trim(upper_atoms(i)%atom), trim(upper_atoms(i)%resid), &
-          trim(upper_atoms(i)%ident), upper_atoms(i)%n_resid, trim(upper_atoms(i)%code), &
+        write(file_unit, '(A6,I5,1X,A4,1X,A4,1X,A1,I4,A1,3X,3F8.3)') &
+          'ATOM  ', atom_counter, trim(adjustl(upper_atoms(i)%atom)), trim(adjustl(upper_atoms(i)%resid)), &
+          trim(adjustl(upper_atoms(i)%ident)), upper_atoms(i)%n_resid, trim(adjustl(upper_atoms(i)%code)), &
           upper_atoms(i)%x, upper_atoms(i)%y, upper_atoms(i)%z
       end if
     end do
@@ -453,9 +453,9 @@ contains
       
       if (resid_count <= n_residues) then
         atom_counter = atom_counter + 1
-        write(file_unit, '(A6,I5,1X,A4,1X,A3,1X,A1,I4,A1,3X,3F8.3)') &
-          'ATOM  ', atom_counter, trim(lower_atoms(i)%atom), trim(lower_atoms(i)%resid), &
-          trim(lower_atoms(i)%ident), lower_atoms(i)%n_resid, trim(lower_atoms(i)%code), &
+        write(file_unit, '(A6,I5,1X,A4,1X,A4,1X,A1,I4,A1,3X,3F8.3)') &
+          'ATOM  ', atom_counter, trim(adjustl(lower_atoms(i)%atom)), trim(adjustl(lower_atoms(i)%resid)), &
+          trim(adjustl(lower_atoms(i)%ident)), lower_atoms(i)%n_resid, trim(adjustl(lower_atoms(i)%code)), &
           lower_atoms(i)%x, lower_atoms(i)%y, lower_atoms(i)%z
       end if
     end do
@@ -581,7 +581,7 @@ contains
       print *, ""
       print *, "--------------------------------------------------------------"
       print *, " Author:  Stochastic Cactus"
-      print *, " License: MIT"
+      print *, " License: GPL 2.0"
       print *, "=============================================================="
       print *, ""
   end subroutine help
