@@ -374,8 +374,18 @@ contains
           trim(adjustl(atoms(i)%ident)), atoms(i)%n_resid, trim(adjustl(atoms(i)%code)), &
           atoms(i)%x, atoms(i)%y, atoms(i)%z
       end if
-    end do
 
+    
+    if (i < n_atoms) then
+      if (atoms(i+1)%n_resid /= current_resid .or. i == n_atoms) then
+        write(file_unit, '(A)') 'TER'
+      else
+        write(file_unit, '(A)') 'TER'
+      end if
+    end if
+    
+    end do
+    
     write(file_unit, '(A)') 'ENDMDL'
     deallocate(seen_resids)
     close(file_unit)
@@ -460,6 +470,14 @@ contains
       end if
     end do
 
+    if (i < n_lower .or. i < n_upper) then
+        if (lower_atoms(i+1)%n_resid /= current_resid .or. upper_atoms(i+1)%n_resid /=current_resid .or. i == n_upper) then
+          write(file_unit, '(A)') 'TER'
+      else
+        write(file_unit, '(A)') 'TER'
+      end if
+    end if
+    
     write(file_unit, '(A)') 'ENDMDL'
     deallocate(seen_resids)
     close(file_unit)
