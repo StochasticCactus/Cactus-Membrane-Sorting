@@ -391,18 +391,36 @@ contains
     close(file_unit)
   end subroutine write_partition_by_residues
 
-  subroutine write_combined_partition(filename, upper_atoms, n_upper, lower_atoms, n_lower, n_residues, frame_num)
+  subroutine write_combined_partition(filename, upper_atoms, n_upper, lower_atoms, n_lower, n_residues, frame_num, box, center_flag)
     implicit none
     character(len=*), intent(in) :: filename
     type(atom), intent(in) :: upper_atoms(n_upper), lower_atoms(n_lower)
     integer, intent(in) :: n_upper, n_lower, n_residues, frame_num
+    real, intent(in) :: box(3)
+    logical, intent(in) :: center_flag
     integer :: file_unit, i, j, ios, resid_count, current_resid, atom_counter
     logical :: new_residue
     integer, allocatable :: seen_resids(:)
+    type(atom), allocatable :: combined_atoms(:)
+    integer :: total_atoms
+    real(8) :: box8(3)
+    
+    ! Combine upper and lower atoms into single array
+    total_atoms = n_upper + n_lower
+    allocate(combined_atoms(total_atoms))
+    combined_atoms(1:n_upper) = upper_atoms(1:n_upper)
+    combined_atoms(n_upper+1:total_atoms) = lower_atoms(1:n_lower)
+    
+    ! Apply centering if flag is set
+    if (center_flag) then
+      box8 = real(box, 8)
+      call center_cluster_geom(combined_atoms, total_atoms, box8)
+    end if
     
     open(newunit=file_unit, file=filename, status='unknown', position='append', action='write', iostat=ios)
     if (ios /= 0) then
       print *, "Error opening file:", trim(filename)
+      deallocate(combined_atoms)
       return
     end if
 
@@ -415,7 +433,7 @@ contains
 
     ! Write atoms from upper leaflet first (first n_residues unique residues)
     do i = 1, n_upper
-      current_resid = upper_atoms(i)%n_resid
+      current_resid = combined_atoms(i)%n_resid
       
       new_residue = .true.
       do j = 1, resid_count
@@ -434,9 +452,9 @@ contains
       if (resid_count <= n_residues) then
         atom_counter = atom_counter + 1
         write(file_unit, '(A6,I5,1X,A4,1X,A4,1X,A1,I4,A1,3X,3F8.3)') &
-          'ATOM  ', atom_counter, trim(adjustl(upper_atoms(i)%atom)), trim(adjustl(upper_atoms(i)%resid)), &
-          trim(adjustl(upper_atoms(i)%ident)), upper_atoms(i)%n_resid, trim(adjustl(upper_atoms(i)%code)), &
-          upper_atoms(i)%x, upper_atoms(i)%y, upper_atoms(i)%z
+          'ATOM  ', atom_counter, trim(adjustl(combined_atoms(i)%atom)), trim(adjustl(combined_atoms(i)%resid)), &
+          trim(adjustl(combined_atoms(i)%ident)), combined_atoms(i)%n_resid, trim(adjustl(combined_atoms(i)%code)), &
+          combined_atoms(i)%x, combined_atoms(i)%y, combined_atoms(i)%z
       end if
     end do
 
@@ -445,7 +463,7 @@ contains
     
     ! Write atoms from lower leaflet (first n_residues unique residues)
     do i = 1, n_lower
-      current_resid = lower_atoms(i)%n_resid
+      current_resid = combined_atoms(n_upper + i)%n_resid
       
       new_residue = .true.
       do j = 1, resid_count
@@ -464,9 +482,9 @@ contains
       if (resid_count <= n_residues) then
         atom_counter = atom_counter + 1
         write(file_unit, '(A6,I5,1X,A4,1X,A4,1X,A1,I4,A1,3X,3F8.3)') &
-          'ATOM  ', atom_counter, trim(adjustl(lower_atoms(i)%atom)), trim(adjustl(lower_atoms(i)%resid)), &
-          trim(adjustl(lower_atoms(i)%ident)), lower_atoms(i)%n_resid, trim(adjustl(lower_atoms(i)%code)), &
-          lower_atoms(i)%x, lower_atoms(i)%y, lower_atoms(i)%z
+          'ATOM  ', atom_counter, trim(adjustl(combined_atoms(n_upper + i)%atom)), trim(adjustl(combined_atoms(n_upper + i)%resid)), &
+          trim(adjustl(combined_atoms(n_upper + i)%ident)), combined_atoms(n_upper + i)%n_resid, trim(adjustl(combined_atoms(n_upper + i)%code)), &
+          combined_atoms(n_upper + i)%x, combined_atoms(n_upper + i)%y, combined_atoms(n_upper + i)%z
       end if
     end do
 
@@ -480,6 +498,7 @@ contains
     
     write(file_unit, '(A)') 'ENDMDL'
     deallocate(seen_resids)
+    deallocate(combined_atoms)
     close(file_unit)
   end subroutine write_combined_partition
   
@@ -640,6 +659,11 @@ contains
       print *, " Optional Arguments:"
       print *, "   -h, --help         Print this detailed help message and exit."
       print *, ""
+      print *, "   -center            Apply geometric centering to fix molecules"
+      print *, "                      split across periodic boundaries. Makes"
+      print *, "                      molecules whole and centers the cluster"
+      print *, "                      in the simulation box."
+      print *, ""
       print *, "--------------------------------------------------------------"
       print *, " Output:"
       print *, ""
@@ -668,6 +692,10 @@ contains
       print *, "   * The program can handle either PDB or XTC trajectories."
       print *, "     XTC support requires libgmxfort and libxdrfile."
       print *, ""
+      print *, "   * Use -center flag to fix molecules broken by periodic"
+      print *, """                                     "
+      print *, "     boundaries. Recommended for visualizing output structures."
+      print *, ""
       print *, "   * Progress is displayed as a percentage for multi-frame runs."
       print *, ""
       print *, "--------------------------------------------------------------"
@@ -684,18 +712,19 @@ contains
       print *, ""
   end subroutine help
 
-  subroutine get_arguments(traj, structure, sel_atom, ref_atom, output_prefix, partitions, n_partitions, sep)
+  subroutine get_arguments(traj, structure, sel_atom, ref_atom, output_prefix, partitions, n_partitions, sep, center_flag)
     character(len=200), intent(out) :: traj, structure, sel_atom, ref_atom, output_prefix
     integer, allocatable, intent(out) :: partitions(:)
     integer, intent(out) :: n_partitions
-    logical, intent(out) :: sep
+    logical, intent(out) :: sep, center_flag
     character(len=200) :: arg, part_str
     integer :: i, nargs, ios, comma_pos, start_pos
-    
+
     sep = .false.
+    center_flag = .false.
 
     nargs = command_argument_count()
-    
+
     if (nargs == 0) then
       call help()
       stop
@@ -704,35 +733,39 @@ contains
     i = 1
     do while (i <= nargs)
       call get_command_argument(i, arg)
-      
+
       select case(trim(arg))
         case("-h", "--help")
           call help()
           stop
-          
+
         case("-f")
           call get_command_argument(i+1, traj)
           i = i + 2
-          
+
         case("-s")
           call get_command_argument(i+1, structure)
           i = i + 2
-          
+
         case("-sel")
           call get_command_argument(i+1, sel_atom)
           i = i + 2
-          
+
         case("-ref")
           call get_command_argument(i+1, ref_atom)
           i = i + 2
-          
+
         case("-o")
           call get_command_argument(i+1, output_prefix)
           i = i + 2
-        
+
         case("-sep")
           i = i + 1
           sep = .true.
+
+        case("-center")
+          i = i + 1
+          center_flag = .true.
 
         case("-partitions")
           call get_command_argument(i+1, part_str)
@@ -741,7 +774,7 @@ contains
           do comma_pos = 1, len_trim(part_str)
             if (part_str(comma_pos:comma_pos) == ',') n_partitions = n_partitions + 1
           end do
-          
+
           allocate(partitions(n_partitions))
           start_pos = 1
           do comma_pos = 1, n_partitions
@@ -753,7 +786,7 @@ contains
             end if
           end do
           i = i + 2
-          
+
         case default
           print *, "Unknown option: ", trim(arg)
           call help()
@@ -786,11 +819,11 @@ program MEMBRANE_SORTING
   integer, allocatable :: protein_resids(:)
   integer :: unit, i_atom, mindex, j, n_protein_resids, filtered_upper, filtered_lower
   integer :: file_size, traj_frames
-  logical :: next_frame, is_new, is_protein, separated
+  logical :: next_frame, is_new, is_protein, separated, center_flag
   type(Trajectory) :: trj
 
   ! Get command line arguments
-  call get_arguments(traj, structure, sel_atom, ref_atom, output_prefix, partitions, n_partitions, separated)
+  call get_arguments(traj, structure, sel_atom, ref_atom, output_prefix, partitions, n_partitions, separated, center_flag)
 
   print *, "Loading structure from: ", trim(structure)
   call load_pdb_structure(structure, atoms, n_atoms, ierr)
@@ -840,42 +873,42 @@ program MEMBRANE_SORTING
         if (line(1:6) == 'ATOM  ') then
           i_atom = i_atom + 1
           if (i_atom > n_atoms) exit
-          
+
           read(line(31:38), *) atoms(i_atom)%x
           read(line(39:46), *) atoms(i_atom)%y
           read(line(47:54), *) atoms(i_atom)%z
-          
+
         else if (line(1:6) == 'CRYST1') then
           read(line(7:15), *) box(1)
           read(line(16:24), *) box(2)
           read(line(25:33), *) box(3)
-          
+
         else if (line(1:6) == 'ENDMDL' .or. line(1:3) == 'END') then
           next_frame = .true.
         end if
       end do
 
       if (ierr < 0 .and. i_atom == 0) exit
-      
+
     else if (traj_type == 'xtc') then
       ierr = trj%read_next(1)
       if (ierr < 0) exit
-      
+
       i_atom = trj%natoms()
       if (i_atom /= n_atoms) then
         print *, "Warning: XTC atom count mismatch. Expected:", n_atoms, "Got:", i_atom
       end if
-      
+
       ! Read coordinates from XTC and convert nm to Angstroms
       do k = 1, min(i_atom, n_atoms)
-        
+
         coords(:) = trj%x(1, k) * 10.0
 
         atoms(k)%x = coords(1)
         atoms(k)%y = coords(2)
         atoms(k)%z = coords(3)
       end do
-      
+
       ! Get box dimensions and convert to Angstroms
       full_box = trj%box(1)
       box(1) = sqrt(full_box(1,1)**2 + full_box(1,2)**2 + full_box(1,3)**2) * 10.0
@@ -988,13 +1021,11 @@ program MEMBRANE_SORTING
     allocate(sorted_lower(n_lower))
     call sort_lipids_by_distance(upper_leaflet, n_upper, upper_distances, sel_atom, sorted_upper)
     call sort_lipids_by_distance(lower_leaflet, n_lower, lower_distances, sel_atom, sorted_lower)
-     
-    end if
 
     ! Write partitions (first N residues from each leaflet)
     do i = 1, n_partitions
     ! Upper leaflet
-       
+
       if (separated) then
 
         write(filename, '(A,"_Upper_L",I0,".pdb")') trim(output_prefix), partitions(i)
@@ -1003,11 +1034,11 @@ program MEMBRANE_SORTING
         ! Lower leaflet
         write(filename, '(A,"_Lower_L",I0,".pdb")') trim(output_prefix), partitions(i)
         call write_partition_by_residues(filename, sorted_lower, n_lower, partitions(i), frame)
-      end if      
+      end if
       ! Combined leaflets
-      if (.not. separated) then 
+      if (.not. separated) then
         write(filename, '(A,"_Combined_L",I0,".pdb")') trim(output_prefix), partitions(i)
-        call write_combined_partition(filename, sorted_upper, n_upper, sorted_lower, n_lower, partitions(i), frame)
+        call write_combined_partition(filename, sorted_upper, n_upper, sorted_lower, n_lower, partitions(i), frame, box, center_flag)
       end if
     end do
 
@@ -1034,7 +1065,7 @@ program MEMBRANE_SORTING
   else if (traj_type == 'xtc') then
     call trj%close()
   end if
-  
+
   deallocate(atoms, uplw)
   if (allocated(partitions)) deallocate(partitions)
 
