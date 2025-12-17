@@ -482,6 +482,86 @@ contains
     deallocate(seen_resids)
     close(file_unit)
   end subroutine write_combined_partition
+  
+  subroutine center_cluster_geom(atoms, natoms, box)
+    !----------------------------------------------------------
+    ! Center a molecular cluster in the simulation box by:
+    ! 1. Making molecules whole across periodic boundaries
+    ! 2. Computing geometric centroid
+    ! 3. Shifting cluster to box center
+    ! 4. Wrapping coordinates back into primary box [0, box)
+    !
+    ! Assumes: atoms are ordered by residue
+    !----------------------------------------------------------
+    implicit none
+
+    type(atom), intent(inout) :: atoms(:)
+    integer, intent(in) :: natoms
+    real(8), intent(in) :: box(3)
+
+    integer :: i, j, ires, ref_idx
+    real(8) :: centroid(3), shift(3), dr(3)
+
+    ! ------------------------------------------------
+    ! 1. Make molecules whole across PBC
+    ! ------------------------------------------------
+    i = 1
+    do while (i <= natoms)
+       ires = atoms(i)%n_resid
+       ref_idx = i  ! First atom of this residue
+
+       ! Unwrap all subsequent atoms of same residue relative to reference
+       j = i + 1
+       do while (j <= natoms .and. atoms(j)%n_resid == ires)
+          ! Minimum image convention
+          dr(1) = atoms(j)%x - atoms(ref_idx)%x
+          dr(2) = atoms(j)%y - atoms(ref_idx)%y
+          dr(3) = atoms(j)%z - atoms(ref_idx)%z
+
+          dr(:) = dr(:) - box(:) * dnint(dr(:) / box(:))
+
+          atoms(j)%x = atoms(ref_idx)%x + dr(1)
+          atoms(j)%y = atoms(ref_idx)%y + dr(2)
+          atoms(j)%z = atoms(ref_idx)%z + dr(3)
+
+          j = j + 1
+       end do
+
+       i = j  ! Move to next residue
+    end do
+
+    ! ------------------------------------------------
+    ! 2. Compute geometric centroid
+    ! ------------------------------------------------
+    centroid(:) = 0.0d0
+    do i = 1, natoms
+       centroid(1) = centroid(1) + atoms(i)%x
+       centroid(2) = centroid(2) + atoms(i)%y
+       centroid(3) = centroid(3) + atoms(i)%z
+    end do
+    centroid(:) = centroid(:) / real(natoms, 8)
+
+    ! ------------------------------------------------
+    ! 3. Shift cluster to box center
+    ! ------------------------------------------------
+    shift(:) = 0.5d0 * box(:) - centroid(:)
+
+    do i = 1, natoms
+       atoms(i)%x = atoms(i)%x + shift(1)
+       atoms(i)%y = atoms(i)%y + shift(2)
+       atoms(i)%z = atoms(i)%z + shift(3)
+    end do
+
+    ! ------------------------------------------------
+    ! 4. Wrap atoms back into primary box [0, box)
+    ! ------------------------------------------------
+    do i = 1, natoms
+       atoms(i)%x = modulo(atoms(i)%x, box(1))
+       atoms(i)%y = modulo(atoms(i)%y, box(2))
+       atoms(i)%z = modulo(atoms(i)%z, box(3))
+    end do
+
+  end subroutine center_cluster_geom
 
   subroutine progressBar(progress)
     implicit none
@@ -908,11 +988,13 @@ program MEMBRANE_SORTING
     allocate(sorted_lower(n_lower))
     call sort_lipids_by_distance(upper_leaflet, n_upper, upper_distances, sel_atom, sorted_upper)
     call sort_lipids_by_distance(lower_leaflet, n_lower, lower_distances, sel_atom, sorted_lower)
-    
+     
+    end if
+
     ! Write partitions (first N residues from each leaflet)
     do i = 1, n_partitions
-      ! Upper leaflet
-      
+    ! Upper leaflet
+       
       if (separated) then
 
         write(filename, '(A,"_Upper_L",I0,".pdb")') trim(output_prefix), partitions(i)
