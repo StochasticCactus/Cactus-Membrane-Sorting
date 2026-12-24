@@ -67,6 +67,16 @@ The program then ranks each leaflet independently using periodic distances from 
 
 If you use this software in a publication, cite **Stochastic Cactus, *Cactus Membrane Sorting*** and include the commit you used. See [CITATION.cff](CITATION.cff) for citation metadata.
 
+### Trajectory I/O and attribution
+
+The bundled [libgmxfort 0.4.4](https://github.com/wesbarnett/libgmxfort) by James W. Barnett provides the Fortran interface to [libxdrfile 2.1.2](https://github.com/wesbarnett/libxdrfile). This fork includes XDR code by Erik Lindahl and David van der Spoel and frame-seeking routines from MDAnalysis.
+
+The MDAnalysis contributors request the following citation for published work using those routines.
+
+> Michaud-Agrawal N, Denning EJ, Woolf TB, Beckstein O (2011). [MDAnalysis: A toolkit for the analysis of molecular dynamics simulations](https://doi.org/10.1002/jcc.21787). *Journal of Computational Chemistry* **32**, 2319–2327.
+
 ## License
 
 [GNU General Public License v2.0](LICENSE)
+
+The dependencies in [library.zip](library.zip) retain their own license files and source notices. Both packages include the GPLv2 text. The libgmxfort README and the MDAnalysis routines permit GPLv2 or later. The core XDR files carry BSD 2-Clause notices, and the fallback implementation in `libxdrfile-master/src/xdrfile.c` includes a separate Sun RPC notice.

@@ -5,3 +5,40 @@ type: software
 authors:
   - name: "Stochastic Cactus"
 repository-code: "https://github.com/StochasticCactus/Cactus-Membrane-Sorting"
+references:
+  - type: software
+    title: libgmxfort
+    version: "0.4.4"
+    authors:
+      - family-names: Barnett
+        given-names: James W.
+    repository-code: "https://github.com/wesbarnett/libgmxfort"
+  - type: software
+    title: libxdrfile
+    version: "2.1.2"
+    authors:
+      - family-names: Lindahl
+        given-names: Erik
+      - family-names: van der Spoel
+        given-names: David
+      - name: MDAnalysis contributors
+      - family-names: Barnett
+        given-names: James W.
+    repository-code: "https://github.com/wesbarnett/libxdrfile"
+  - type: article
+    title: "MDAnalysis: A toolkit for the analysis of molecular dynamics simulations"
+    authors:
+      - family-names: Michaud-Agrawal
+        given-names: Naveen
+      - family-names: Denning
+        given-names: Elizabeth J.
+      - family-names: Woolf
+        given-names: Thomas B.
+      - family-names: Beckstein
+        given-names: Oliver
+    journal: Journal of Computational Chemistry
+    year: 2011
+    volume: 32
+    start: 2319
+    end: 2327
+    doi: "10.1002/jcc.21787"
