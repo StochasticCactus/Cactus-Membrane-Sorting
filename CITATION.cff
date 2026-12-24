@@ -1,0 +1,7 @@
+cff-version: 1.2.0
+message: "If you use this software in your research, please cite it and include the commit you used."
+title: "Cactus Membrane Sorting"
+type: software
+authors:
+  - name: "Stochastic Cactus"
+repository-code: "https://github.com/StochasticCactus/Cactus-Membrane-Sorting"

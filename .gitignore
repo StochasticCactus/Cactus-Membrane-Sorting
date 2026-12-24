@@ -14,9 +14,6 @@
 # Linker files
 *.ilk
 
-# Debugger Files
-*.pdb
-
 # Compiled Dynamic libraries
 *.so
 *.dylib
@@ -40,6 +37,15 @@
 # debug information files
 *.dwo
 
-#test files
+# Local build and unpacked dependencies
+/sort_membrane
+/library/
+
+# Simulation inputs and outputs
 *.pdb
 *.xtc
+
+# Local backups
+/sort_membrane_backup.f90
+*~
+*.bak

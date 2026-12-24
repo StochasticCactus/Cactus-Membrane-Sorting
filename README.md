@@ -1,235 +1,72 @@
-#  Cactus Membrane Sorting
+# Cactus Membrane Sorting
 
-**Cactus Membrane Sorting** is a Fortran program designed for analyzing membrane–protein systems in molecular dynamics (MD) simulations.
-It partitions lipids in a bilayer based on their distance to a reference (e.g., protein) and outputs PDB files containing subsets of lipids sorted by proximity to the protein in each leaflet.
+Extract the nearest lipids in each bilayer leaflet from a molecular dynamics trajectory. For every frame, `sort_membrane` ranks lipids by their 3D distance to the geometric center of a reference group and writes the selected residues to multi-model PDB files.
 
----
+[Build](#build) · [Prepare inputs](#prepare-inputs) · [Run](#run) · [Output files](#output-files) · [Citation](#citation)
 
-## Features
+## Build
 
-* Reads PDB structures and multi-frame trajectories.
-* Identifies lipid leaflets (upper/lower) based on atom coordinates.
-* Filters out protein residues from the analysis.
-* Calculates per-lipid distances to a reference atom group (e.g., protein Cα atoms).
-* Sorts lipids by distance and outputs partitions of arbitrary sizes.
-* Compatible with **GROMACS**-generated PDB/trajectory data.
-* Simple Fortran implementation with minimal dependencies.
-
----
-
-## Dependencies
-
-This program depends on two external libraries for trajectory I/O support:
-
-* **libxdrfile** – GROMACS XDR file I/O
-* **libgmxfort** – Fortran bindings for GROMACS trajectory formats
-
-Both are included in the `library.zip` archive.
-
----
-
-## ⚙️  Installation Instructions
-
-You can use the following steps (or script) to install the required libraries and compile the program.
-
-### 1. Unpack and install dependencies
+On Debian or Ubuntu, run these commands from the repository root. The [installer](install_lib.sh) unpacks [library.zip](library.zip), builds **libxdrfile** and **libgmxfort**, and uses `sudo` to install both under `/usr/local`.
 
 ```bash
-unzip library.zip
-
-# ===== Install libxdrfile =====
-cd library/libxdrfile-master/
-mkdir build && cd build
-cmake .. -DCMAKE_INSTALL_PREFIX=/usr/local
+sudo apt install build-essential gfortran cmake unzip
+bash install_lib.sh
 make
-sudo make install
-cd ../../..
-
-# ===== Install libgmxfort =====
-cd library/libgmxfort-master/
-mkdir build && cd build
-cmake .. -DCMAKE_INSTALL_PREFIX=/usr/local
-make
-sudo make install
-cd ../../..
-
-sudo ldconfig
+./sort_membrane --help
 ```
 
----
+If both libraries are already installed under the paths in the [makefile](makefile), start with `make`. The executable runs directly from the repository. To install it in `/usr/local/bin`, run `sudo make install`.
 
-### 2. Compile the program
+## Prepare inputs
 
-Save the following **Makefile** to your working directory:
+- **Structure and trajectory** — Use a PDB structure and an XTC or multi-model PDB trajectory with the same atom count and order. For PDB trajectories, use `ATOM` records and include a `CRYST1` box in each frame.
+- **Bilayer geometry** — Align the membrane normal with the *z* axis and keep the bilayer centered in an orthorhombic box. Keep the reference group whole across periodic boundaries so its geometric center is meaningful.
+- **Residues** — Use unique residue numbers across chains. Include the reference and target lipids, with one selected marker atom per lipid. Remove solvent, ions and unrelated residues from both inputs.
 
-```makefile
-# Compiler
-FC = gfortran
+## Run
 
-# Flags
-FFLAGS = -O2 -g
-DEFINES = -DCART
-INCLUDES = -I/usr/local/include/
-LIBS_PATH = -L/usr/local/lib
-LIBS = -lgmxfort
-
-# Output
-TARGET = sort_membrane
-
-# Source files
-MAIN_SRC = sort_membrane.f90
-SRC = $(MAIN_SRC)
-
-# Object files
-OBJS = $(SRC:.f90=.o)
-
-# Build rule
-$(TARGET): $(OBJS)
-	$(FC) $(FFLAGS) $(DEFINES) $(LIBS_PATH) $(OBJS) $(LIBS) -o $(TARGET)
-
-# Rule to compile Fortran files to object files
-%.o: %.f90
-	$(FC) $(FFLAGS) $(DEFINES) $(INCLUDES) -c $< -o $@
-
-# Clean rule
-clean:
-	rm -f $(TARGET) $(OBJS) *.mod
-
-# Install rule (optional)
-install: $(TARGET)
-	cp $(TARGET) /usr/local/bin/
-
-.PHONY: clean install
-```
-
-Then run:
+To extract the nearest 10 and 32 lipids **per leaflet**, use phosphate atoms (`P`) as lipid markers and protein alpha carbons (`CA`) as the reference group.
 
 ```bash
-make
-sudo make install  # optional
+./sort_membrane -s structure.pdb -f trajectory.xtc \
+  -sel P -ref CA -partitions 10,32 -o shell
 ```
 
-This produces the executable **`sort_membrane`**.
+| Argument | Meaning |
+| --- | --- |
+| `-s` | PDB structure supplying atom names and residue numbers |
+| `-f` | Trajectory ending in `.xtc` or `.pdb` |
+| `-sel` | Exact lipid marker atom name |
+| `-ref` | Exact atom name defining the reference group |
+| `-partitions` | Comma-separated residue counts per leaflet, without spaces |
+| `-o` | Output prefix, optionally including an existing directory |
+| `-sep` | Optional. Write upper and lower leaflets separately |
+| `-h`, `--help` | Show command-line help and exit |
 
----
+## Output files
 
-## Usage
+Each count starts at the nearest lipid. Within a frame, the first 10 lipids in each leaflet also belong to that leaflet’s set of 32. Membership can change between frames.
 
-### Command-Line Syntax
+| Count per leaflet | Default output | With `-sep` |
+| --- | --- | --- |
+| 10 | `shell_Combined_L10.pdb` | `shell_Upper_L10.pdb` and `shell_Lower_L10.pdb` |
+| 32 | `shell_Combined_L32.pdb` | `shell_Upper_L32.pdb` and `shell_Lower_L32.pdb` |
 
-```bash
-sort_membrane -f <trajectory> -s <structure> -sel <atom> -ref <atom> -partitions <n1,n2,n3,...> -o <output_prefix>
-```
+A combined file for 10 lipids per leaflet contains up to 20 lipid residues per frame. Each frame occupies one `MODEL` block.
 
-### Options
+> [!IMPORTANT]
+> The program appends to existing PDB files. Use a fresh output prefix for each independent run.
 
-| Flag          | Description                                                      | Example         |
-| ------------- | ---------------------------------------------------------------- | --------------- |
-| `-f`          | Trajectory file (`.pdb` or `.xtc`)                               | `traj.pdb`      |
-| `-s`          | Structure file (`.pdb`)                                          | `structure.pdb` |
-| `-sel`        | Lipid headgroup atom name                                        | `P`             |
-| `-ref`        | Reference atom for distance center (e.g., protein backbone atom) | `CA`            |
-| `-partitions` | Comma-separated list of partition sizes (in number of residues)  | `10,32,64`      |
-| `-o`          | Output prefix                                                    | `sorted_lipids` |
-| `-h, --help`  | Display help message                                             |                 |
+### How lipids are ranked
 
----
+For each frame, the [Fortran implementation](sort_membrane.f90) splits the leaflets at the mean *z* coordinate of the marker atoms. Markers at or above the mean belong to the upper leaflet. Residues containing a reference atom are excluded from the output.
 
-### Example
-
-```bash
-./sort_membrane \
-  -f trajectory.pdb \
-  -s structure.pdb \
-  -sel P \
-  -ref CA \
-  -partitions 10,32,64 \
-  -o output/partition
-```
-
-This will:
-
-1. Load the structure and trajectory files.
-2. Identify lipid leaflets based on the `P` atom.
-3. Compute lipid distances from the protein (based on `CA` atoms).
-4. Output partitioned PDB files like:
-
-   * `partition_Upper_L10.pdb`
-   * `partition_Lower_L10.pdb`
-   * `partition_Upper_L32.pdb`
-   * `partition_Lower_L32.pdb`
-   * etc.
-
-Each frame in the trajectory will appear as a separate `MODEL` entry in the output.
-
----
-
-## 📄 Output Files
-
-Each output `.pdb` contains:
-
-* Lipids belonging to either the upper or lower leaflet.
-* Only the first *N* residues sorted by distance to the reference.
-* Multiple models (frames) appended for the full trajectory.
-
----
-
-## 🧪 Developer Notes
-
-* The program is written in standard **Fortran 90** and modularized via `module tools`.
-* Uses manual PDB parsing (no external dependency for basic operations).
-* Periodic boundary conditions are handled in `PBCdistance()`.
-* Distance sorting and leaflet identification are fully self-contained.
-
----
-
-## Internal Workflow Summary
-
-1. **Load structure (`load_pdb_structure`)**
-
-   * Reads atoms, residues, and coordinates.
-2. **Iterate over trajectory frames**
-
-   * Updates coordinates and box dimensions.
-3. **Compute reference center (`geometric_center`)**
-4. **Determine leaflet membership (`sort_heads`)**
-5. **Separate upper/lower leaflets (`sort_lipids_by_leaflet`)**
-6. **Filter out protein residues**
-7. **Compute per-residue distances (`PBCdistance`)**
-8. **Sort by distance (`sort_lipids_by_distance`)**
-9. **Write sorted subsets (`write_partition_by_residues`)**
-
----
-
-## ‍ 🔬 Citation and Acknowledgment
-
-If you use this tool in a publication, please cite:
-
-> *Cactus Membrane Sorting (Fortran) — developed by Stochastic Cactus*
-> Based on GROMACS Fortran interfaces (`libgmxfort` and `libxdrfile`).
-
----
-
-## 🛠 Troubleshooting
-
-* **`Error opening PDB file`** → Check your input path and file permissions.
-* **`Undefined reference to gmxfort`** → Ensure `/usr/local/lib` is in your library path and rerun `sudo ldconfig`.
-* **`Segmentation fault`** → Verify that `-sel` and `-ref` atoms actually exist in your structure.
-
----
-
-## 📚 License
-
-This project is licensed under the GNU General Public License v2.0 (GPL-2.0).
-This program is distributed without *any* warranty.
-
----
+The program then ranks each leaflet independently using periodic distances from the marker atoms to the reference center. For an extended protein, the lipids closest to its center can differ from those closest to its surface.
 
 ## Citation
 
-If you use this tool in a publication, please cite:
-Cactus Membrane Sorting (Fortran) — developed by Stochastic Cactus
-Based on GROMACS Fortran interfaces (libgmxfort and libxdrfile).
-If this program has been useful to your research, please cite this repository to support its continued development and visibility.
+If you use this software in a publication, cite **Stochastic Cactus, *Cactus Membrane Sorting*** and include the commit you used. See [CITATION.cff](CITATION.cff) for citation metadata.
 
----
+## License
+
+[GNU General Public License v2.0](LICENSE)
